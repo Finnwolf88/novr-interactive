@@ -28,9 +28,9 @@ internal static class GazeTargetSelectionPatch
         // The pick stays here rather than in the native method so the cue's
         // own rules keep applying: the friendly-units option, the live target
         // list, and an empty cue selecting nothing.
-        var candidate = TargetCueCandidates.Pick(__instance);
+        var candidate = TargetCueCandidates.PickUnit(__instance);
         if (candidate != null)
-            __instance.SelectUnit(candidate.unit);
+            __instance.SelectUnit(candidate);
         return false;
     }
 }

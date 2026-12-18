@@ -22,6 +22,7 @@ namespace UnityEngine
         {
             get => gameObject.tag; set => gameObject.tag = value;
         }
+        public string name => gameObject.name;
         public bool CompareTag(string value) => tag == value;
         public T? GetComponent<T>() where T : Component => gameObject.GetComponent<T>();
         public T[] GetComponentsInChildren<T>() where T : Component => gameObject.GetComponentsInChildren<T>();
@@ -144,6 +145,23 @@ namespace UnityEngine
                 n *= 2;
             return n;
         }
+    }
+}
+namespace UnityEngine
+{
+    public static class Debug
+    {
+        internal static readonly List<string> Logs = new();
+        public static void Log(object message) => Logs.Add(message.ToString()!);
+    }
+}
+namespace NOVR.VrUi.Hud
+{
+    // The Physical3D HUD camera is a URP overlay; the fixture only records that the rig attaches it.
+    internal static class PhysicalHudVrCamera
+    {
+        internal static readonly List<UnityEngine.Camera> Attached = new();
+        internal static void Attach(UnityEngine.Camera trackedCamera) => Attached.Add(trackedCamera);
     }
 }
 namespace UnityEngine.XR

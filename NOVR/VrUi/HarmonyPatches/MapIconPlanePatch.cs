@@ -81,12 +81,16 @@ internal static class MapIconInitialPlacement
     }
 }
 
-[HarmonyPatch(typeof(DynamicMap), "SpawnIconForUnit")]
+// 0.35 replaced SpawnIconForUnit(Unit) -> UnitMapIcon with TrySpawnIcon(Unit, out UnitMapIcon) -> bool.
+[HarmonyPatch(typeof(DynamicMap), "TrySpawnIcon")]
 internal static class DynamicMapSpawnUnitIconPatch
 {
     [HarmonyPostfix]
-    private static void Postfix(DynamicMap __instance, UnitMapIcon? __result) =>
-        MapIconInitialPlacement.PlaceImmediately(__instance, __result);
+    private static void Postfix(DynamicMap __instance, bool __result, UnitMapIcon? mapIconScript)
+    {
+        if (__result)
+            MapIconInitialPlacement.PlaceImmediately(__instance, mapIconScript);
+    }
 }
 
 [HarmonyPatch(typeof(AirbaseMapIcon), nameof(AirbaseMapIcon.SetIcon))]

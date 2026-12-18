@@ -63,6 +63,13 @@ internal static class NativePlayerSettingsAccess
         }
     }
 
+    internal static void SetHudInt(string key, int value, Action<int> assign)
+    {
+        assign(value);
+        PlayerPrefs.SetInt(key, value);
+        ApplyHudSettings();
+    }
+
     internal static void SetHudFloat(string key, float value, Action<float> assign)
     {
         assign(value);

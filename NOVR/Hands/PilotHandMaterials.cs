@@ -27,7 +27,8 @@ internal sealed class PilotHandMaterials : IDisposable
         }
     }
     private readonly Dictionary<(Texture source, bool normal), Enhancement> _enhanced = new();
-    private readonly Queue<Enhancement> _pending = new();
+    // FIFO. Not Queue<T>: under Unity 6 it is defined in both mscorlib and System, which is ambiguous at compile time.
+    private readonly List<Enhancement> _pending = new();
     private Enhancement? _processing;
     private DeferredTextureJob? _work;
     private byte[]? _fabricRed;
@@ -130,7 +131,7 @@ internal sealed class PilotHandMaterials : IDisposable
         {
             enhancement = new Enhancement(source, normal);
             _enhanced.Add(key, enhancement);
-            _pending.Enqueue(enhancement);
+            _pending.Add(enhancement);
         }
         enhancement.Targets.Add(material);
         // Render the original atlas until its copied detail texture is ready.
@@ -183,7 +184,8 @@ internal sealed class PilotHandMaterials : IDisposable
         }
         if (_pending.Count == 0)
             return;
-        var next = _pending.Dequeue();
+        var next = _pending[0];
+        _pending.RemoveAt(0);
         if (next.Source == null)
             return;
         try

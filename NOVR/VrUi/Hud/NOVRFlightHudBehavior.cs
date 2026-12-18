@@ -52,7 +52,52 @@ public class NOVRFlightHudBehavior : UIRenderedCanvasBehavior
         transform.rotation = Quaternion.identity;
     }
 
-    private void LateUpdate() => _recoveryVisibility.Apply(transform, CockpitAlerts.InRecovery);
+    private void LateUpdate()
+    {
+        foreach (var placed in _placedPanels)
+        {
+            if (placed.Panel == null)
+                continue;
+            if ((placed.Panel.localPosition - placed.Position).sqrMagnitude > 1f || placed.Panel.localScale != placed.Scale)
+            {
+                if (!_reportedPanelDrift)
+                {
+                    _reportedPanelDrift = true;
+                    Debug.Log("[NOVR] HUD panel '" + placed.Panel.name + "' was moved to " + placed.Panel.localPosition + " scale " + placed.Panel.localScale + "; restoring its VR place.");
+                }
+                placed.Panel.localPosition = placed.Position;
+                placed.Panel.localScale = placed.Scale;
+                placed.Panel.localEulerAngles = Vector3.zero;
+            }
+        }
+        _recoveryVisibility.Apply(transform, CockpitAlerts.InRecovery);
+    }
+
+    private readonly struct PlacedPanel
+    {
+        internal readonly Transform Panel;
+        internal readonly Vector3 Position, Scale;
+        internal PlacedPanel(Transform panel, Vector3 position, Vector3 scale) { Panel = panel; Position = position; Scale = scale; }
+    }
+    private readonly System.Collections.Generic.List<PlacedPanel> _placedPanels = new();
+    private bool _reportedPanelDrift;
+
+    private void PlacePanel(Transform panel, string panelName, Vector3 localPosition, Vector3 localScale)
+    {
+        if (panel is RectTransform rect)
+        {
+            // A stretched desktop anchor would size the panel to its parent; centre it instead.
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+        }
+        panel.localPosition = localPosition;
+        panel.localEulerAngles = Vector3.zero;
+        panel.localScale = localScale;
+        MakePanelInvisible(panel);
+        HudReadability.Add(panel, panelName == "LowerLeftPanel");
+        if (panelName == "TopRightPanel")
+            PositionTopRightPanelChildren(panel);
+        _placedPanels.Add(new PlacedPanel(panel, localPosition, localScale));
+    }
     private void OnDisable() => _recoveryVisibility.Restore();
     private void OnDestroy() => _recoveryVisibility.Restore();
 
@@ -62,8 +107,15 @@ public class NOVRFlightHudBehavior : UIRenderedCanvasBehavior
             return;
 
         var panel = FindChildStartingWith(transform, panelName);
-        if (panel == null || panel.parent == noVrHudParent)
+        if (panel == null)
             return;
+        // Nuclear Option 0.35 already parents these panels to HUDCenter with a desktop
+        // layout. Place and scale them for VR all the same, and keep them there.
+        if (panel.parent == noVrHudParent)
+        {
+            PlacePanel(panel, panelName, localPosition, localScale);
+            return;
+        }
 
         var originalParent = panel.parent;
         var originalRect = panel as RectTransform;

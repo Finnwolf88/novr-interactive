@@ -57,6 +57,9 @@ originalData.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
 originalData.antialiasingQuality = AntialiasingQuality.Medium;
 var overlay = Make("native overlay");
 originalData.cameraStack.Add(overlay);
+// Nuclear Option 0.35's post-processing overlay blacks out the multi-pass VR stack.
+var postProcessing = Make("postProcessingRenderer");
+originalData.cameraStack.Add(postProcessing);
 var listener = main.gameObject.AddComponent<AudioListener>();
 var cockpit = Make("cockpitRenderer", main.transform);
 cockpit.gameObject.AddComponent<StereoCamera>();
@@ -65,7 +68,9 @@ var tracked = VrCameraManager.GetTrackedMainCamera(main.gameObject)!;
 Check(tracked != null && !main.enabled && tracked.enabled, "Main root transfers rendering to one tracked camera");
 Check(ReferenceEquals(stateManager.mainCamera, tracked), "CameraStateManager.mainCamera binds to the tracked view during rig setup");
 Check(tracked.fieldOfView == 75 && tracked.tag == "MainCamera" && main.tag == "Untagged", "Native camera settings and main ownership preserved");
-Check(tracked.GetComponent<UniversalAdditionalCameraData>()!.cameraStack.Single() == overlay, "Native overlay stack is copied intact");
+Check(tracked.GetComponent<UniversalAdditionalCameraData>()!.cameraStack.Single() == overlay, "Native overlay stack is copied without the post-processing camera");
+Check(originalData.cameraStack.Count == 2, "The native camera keeps its own stack");
+Check(NOVR.VrUi.Hud.PhysicalHudVrCamera.Attached.Contains(tracked), "The tracked view gets the Physical3D HUD camera");
 var trackedData = tracked.GetComponent<UniversalAdditionalCameraData>()!;
 Check(trackedData.antialiasing == AntialiasingMode.None,
     "By default the tracked view skips the native camera's costly post-process anti-aliasing");
@@ -100,6 +105,9 @@ var creations = Camera.Creations;
 for (var i = 0; i < 20; i++) { main.enabled = true; stateManager.mainCamera = main; update(); }
 Check(Camera.Creations == creations && ReferenceEquals(tracked, VrCameraManager.GetTrackedMainCamera(main.gameObject)), "Native root re-enables reuse the same tracked rig");
 Check(ReferenceEquals(stateManager.mainCamera, tracked), "EnsureTrackedMainCameraRig keeps CameraStateManager.mainCamera bound to the tracked view");
+tracked.GetComponent<UniversalAdditionalCameraData>()!.cameraStack.Add(postProcessing);
+main.enabled = true; update();
+Check(tracked.GetComponent<UniversalAdditionalCameraData>()!.cameraStack.Single() == overlay, "A post-processing camera added later is taken out again");
 Check(tracked.gameObject.Count<VrCamera>() == 1, "Rig maintenance does not duplicate tracking behaviour");
 Check(tracked.gameObject.Count<VrCockpitNearClip>() == 1, "Tracked main view owns exactly one cockpit near-plane lease");
 Check(tracked.gameObject.Count<VrFarClip>() == 1, "Tracked main view owns exactly one far-plane lease");

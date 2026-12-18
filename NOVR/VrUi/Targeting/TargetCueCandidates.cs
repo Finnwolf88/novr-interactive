@@ -14,10 +14,17 @@ internal static class TargetCueCandidates
 
     // Whether anything can be selected does not depend on how it is ranked,
     // so the per-frame cue never runs the game's scoring.
-    internal static bool Nearby(CombatHUD? hud) => Pick(hud, false) != null;
+    internal static bool Nearby(CombatHUD? hud) =>
+        hud != null && !hud.drawUnitMarkers ? PickPhysical(hud, false) != null : Pick(hud, false) != null;
 
     // The marker a target-select tap takes.
     internal static HUDUnitMarker? Pick(CombatHUD? hud) => Pick(hud, true);
+
+    // The unit a target-select tap takes, from whichever HUD is drawing the markers.
+    // Nuclear Option 0.35's Physical3D HUD draws no marker images; its markers are
+    // world positions in PhysicalHUDMarkerManager.
+    internal static Unit? PickUnit(CombatHUD? hud) =>
+        hud != null && !hud.drawUnitMarkers ? PickPhysical(hud, true) : Pick(hud, true)?.unit;
 
     // Both the cue and single-target selection read the current adjusted cue ray.
     // Marker positions already contain the game's known-position rules and the
@@ -93,6 +100,72 @@ internal static class TargetCueCandidates
         }
         // A score that is not a number never wins; the nearest angle then
         // still gives the tap a target.
+        return scored ?? best;
+    }
+
+    private static Unit? PickPhysical(CombatHUD hud, bool rank)
+    {
+        var uiCamera = APIBus.CockpitHudCamera;
+        var head = SceneSingleton<CameraStateManager>.i != null ? SceneSingleton<CameraStateManager>.i.mainCamera : null;
+        var manager = NuclearOption.PhysicalHUD.PhysicalHUDMarkerManager.i;
+        var exclusions = SceneSingleton<TargetListSelector>.i;
+        if (uiCamera == null || head == null || manager == null || exclusions == null || hud.aircraft == null ||
+            hud.aircraft.disabled || hud.targetDesignator == null || manager.ActiveMarkerCount == 0)
+            return null;
+        var selected = hud.aircraft.weaponManager != null
+            ? hud.aircraft.weaponManager.GetTargetList() : hud.GetTargetList();
+        if (selected == null)
+            return null;
+
+        var settings = ModConfiguration.Instance.LookCue;
+        var priority = settings.CurrentLockPriority;
+        var allowFriendly = settings.FriendlyUnits.Value;
+        // The cue ray is defined in the interface space; carry it into the world by the head pose.
+        var localForward = Quaternion.Inverse(uiCamera.transform.rotation) * GazeCueRay.Direction(uiCamera.transform);
+        var forward = head.transform.rotation * localForward;
+        var origin = head.transform.position;
+        var game = rank && priority == GazeLockPriority.Game;
+        var station = game && hud.aircraft.weaponManager != null ? hud.aircraft.weaponManager.currentWeaponStation : null;
+        var designator = hud.targetDesignator.gameObject;
+        var bestAlignment = MinimumAlignment;
+        var bestTier = int.MaxValue;
+        var bestScore = float.NegativeInfinity;
+        Unit? best = null, scored = null;
+        var markers = manager.ActiveMarkers;
+        for (var i = 0; i < markers.Length; i++)
+        {
+            var data = markers[i];
+            if (!UnitRegistry.TryGetUnit(new PersistentID { Id = data.persistentId }, out var unit) || unit == null ||
+                unit.disabled || unit == hud.aircraft || selected.Contains(unit) || exclusions.CheckExclusions(unit))
+                continue;
+            var direction = data.worldPos - origin;
+            var distanceSquared = direction.sqrMagnitude;
+            var along = Vector3.Dot(direction, forward);
+            if (!(distanceSquared > 0) || float.IsInfinity(distanceSquared) || !(along > 0) || float.IsInfinity(along))
+                continue;
+            var alignment = along / Mathf.Sqrt(distanceSquared);
+            if (alignment <= MinimumAlignment)
+                continue;
+            if (!TargetCuePriority.Eligible(allowFriendly, DynamicMap.GetFactionMode(unit.NetworkHQ) == FactionMode.Friendly))
+                continue;
+            if (!rank)
+                return unit;
+            if (game && hud.TryGetMarker(unit, out var marker) && marker != null)
+            {
+                var score = marker.AssessPriority(hud.aircraft, designator, station);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    scored = unit;
+                }
+            }
+            var tier = TargetCuePriority.Tier(priority, unit is Aircraft, unit is Missile);
+            if (tier > bestTier || (tier == bestTier && alignment <= bestAlignment))
+                continue;
+            bestTier = tier;
+            bestAlignment = alignment;
+            best = unit;
+        }
         return scored ?? best;
     }
 }

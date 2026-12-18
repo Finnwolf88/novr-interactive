@@ -11,6 +11,11 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);**/C:/**;$(BuildOutputDir)/**</DefaultItemExcludes>
     <DefaultExcludesInProjectFolder>$(DefaultExcludesInProjectFolder);**/C:/**;$(BuildOutputDir)/**</DefaultExcludesInProjectFolder>
     <DefineConstants>$(DefineConstants);MONO;MODERN</DefineConstants>
+    <!-- Nuclear Option 0.35 runs Unity 6000.3 (0.34 was 2022.3). The Unity package sources in
+         NOVR.XR.OpenXR / NOVR.XR.Management select engine-specific code with these symbols, which
+         Unity defines when it compiles a package; without them the 2022 paths run on Unity 6. -->
+    <UnityVersionDefines>UNITY_2019_3_OR_NEWER;UNITY_2023_1_OR_NEWER;UNITY_2023_2_OR_NEWER;UNITY_6000_0_OR_NEWER;UNITY_6000_1_OR_NEWER;UNITY_6000_2_OR_NEWER;UNITY_6000_3_OR_NEWER;UNITY_6000_3</UnityVersionDefines>
+    <DefineConstants>$(DefineConstants);$(UnityVersionDefines)</DefineConstants>
   </PropertyGroup>
 
   <Import Project="$(MSBuildThisFileDirectory)NOVR.Sources.props" />

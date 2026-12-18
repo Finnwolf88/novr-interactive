@@ -72,14 +72,27 @@ public static class GameManager
 public static class MissionManager
 {
     public static Mission? CurrentMission;
-    public static event Action<Mission>? onMissionLoad;
+    // Nuclear Option 0.35 turned this into an owner-keyed SafeEvent.
+    public static readonly SafeEvent<Mission> onMissionLoad = new();
     public static Action? AfterSet;
-    public static int Listeners => onMissionLoad?.GetInvocationList().Length ?? 0;
+    public static int Listeners => onMissionLoad.Count;
     public static void SetMission(Mission mission, bool checkIfSame)
     {
         CurrentMission = mission;
-        onMissionLoad?.Invoke(mission);
+        onMissionLoad.Invoke(mission);
         AfterSet?.Invoke();
+    }
+}
+public sealed class SafeEvent<T>
+{
+    private readonly List<(object Owner, Action<T> Callback)> _listeners = new();
+    public int Count => _listeners.Count;
+    public void AddListener(object owner, Action<T> callback) => _listeners.Add((owner, callback));
+    public void RemoveListener(object owner) => _listeners.RemoveAll(l => ReferenceEquals(l.Owner, owner));
+    public void Invoke(T arg)
+    {
+        foreach (var listener in _listeners.ToArray())
+            listener.Callback(arg);
     }
 }
 public static class PlayerSettings { public static string playerName_Unsanitized = "Pilot"; }
@@ -95,7 +108,11 @@ namespace NuclearOption.SceneLoading
     public readonly record struct MapKey(string Name);
     public sealed class MapLoader : UnityEngine.Object
     {
-        public bool TryGetMapName(MapKey key, out string name) { name = key.Name; return true; }
+        public bool TryResolveKey(MapKey key, out MapDetails details) { details = new MapDetails { MapName = key.Name }; return true; }
+    }
+    public sealed class MapDetails : UnityEngine.Object
+    {
+        public string MapName = "";
     }
 }
 namespace NuclearOption.SavedMission

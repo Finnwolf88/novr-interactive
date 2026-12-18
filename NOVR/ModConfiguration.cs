@@ -31,6 +31,8 @@ public class ModConfiguration
     internal readonly MotionControls.GazeCueSettings LookCue;
     public readonly ConfigEntry<float> HudPanelScale, HudPanelDistance;
     public readonly ConfigEntry<bool> HudContrast, HudDeclutter, FocusedFlightHud, SymbolsFollowFlightHud;
+    public readonly ConfigEntry<bool> LegacyHudInVr;
+    public readonly ConfigEntry<float> PhysicalHudMarkerScale;
     public readonly ConfigEntry<float> FlightHudScale, InstrumentBrightness;
     public readonly ConfigEntry<float> MarkerScale, MarkerLabelScale, ReticleScale, WeaponHudScale;
     public readonly ConfigEntry<bool> SeatClearanceEnabled;
@@ -84,6 +86,10 @@ public class ModConfiguration
         LookCue = new MotionControls.GazeCueSettings(config);
         InstrumentBrightness = config.Bind("VR HUD", "Instrument Brightness", 1f,
             new ConfigDescription("Brightness of flight instruments, compass and pitch ladder only. Target/flight-path markers and missile warnings retain their native brightness.", new AcceptableValueRange<float>(.35f, 1f)));
+        LegacyHudInVr = config.Bind("VR HUD", "Use Legacy HUD", false,
+            "Start flights in the game's legacy canvas HUD (NOVR's focused flight HUD) instead of the 0.35 Physical3D HUD. F8 toggles in flight.");
+        PhysicalHudMarkerScale = config.Bind("VR HUD", "3D HUD Marker Scale", .6f, new ConfigDescription(
+            "Size of the 0.35 Physical3D HUD unit markers in VR, on top of the game's own icon size setting.", new AcceptableValueRange<float>(.2f, 1.5f)));
         FocusedFlightHud = config.Bind("VR HUD", "Focused Flight HUD", true, "Compact flight instruments and a limited forward pitch ladder. Target and missile-warning projections remain independent.");
         FlightHudScale = config.Bind("VR HUD", "Flight HUD Scale", .38f, new ConfigDescription("Size of the focused flight instruments and pitch-ladder window.", new AcceptableValueRange<float>(.22f, .75f)));
         SymbolsFollowFlightHud = config.Bind("VR HUD", "Symbols Follow Flight HUD Scale", true,

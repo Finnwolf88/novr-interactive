@@ -130,10 +130,12 @@ public class VrUiCursor : NOVRBehaviour
         var camera = UiCamera;
         if (_cursor != null && camera != null)
         {
-            Vector3 viewportPoint = camera.WorldToViewportPoint(_cursor.transform.position, Camera.MonoOrStereoscopicEye.Mono);
-            float screenX = Mathf.Clamp(viewportPoint.x * Screen.width, 0f, Screen.width);
-            float screenY = Mathf.Clamp(viewportPoint.y * Screen.height, 0f, Screen.height);
-            return new Vector2(screenX, screenY);
+            // Use the camera's own pixel rect: the UI raycasters turn this point back into a ray
+            // with eventCamera.ScreenPointToRay. Under Unity 6 XR that rect is the eye texture,
+            // not the desktop window, so scaling by Screen.width/height offset every click.
+            Vector3 screenPoint = camera.WorldToScreenPoint(_cursor.transform.position, Camera.MonoOrStereoscopicEye.Mono);
+            var rect = camera.pixelRect;
+            return new Vector2(Mathf.Clamp(screenPoint.x, rect.xMin, rect.xMax), Mathf.Clamp(screenPoint.y, rect.yMin, rect.yMax));
         }
         return Vector2.zero;
     }
@@ -274,9 +276,12 @@ public class VrUiCursor : NOVRBehaviour
                 buttons |= 2;
             if (_mouseMiddle.Held)
                 buttons |= 4;
+            // The game's Rewired binding screen is a desktop screen-space overlay that never
+            // shows in the headset: give it the real desktop mouse position, not the VR projection.
+            var desktopOverlay = GameManager.controlMapper != null && GameManager.controlMapper.isOpen;
             InputState.Change(_virtualMouse, new MouseState
             {
-                position = GetScreenPoint(),
+                position = desktopOverlay ? _realMouse.position.ReadValue() : GetScreenPoint(),
                 delta = _realMouse.delta.ReadValue(),
                 scroll = Scroll,
                 buttons = buttons
@@ -419,8 +424,7 @@ public class VrUiCursor : NOVRBehaviour
         Vector3 localDirection = Quaternion.Euler(-cursorPitch, cursorYaw, 0f) * Vector3.forward;
         Quaternion referenceRotation = GetProjectionReferenceRotation();
         Vector3 worldDirection = referenceRotation * localDirection;
-        Vector3 viewportSpace = camera.WorldToViewportPoint(camera.transform.position + worldDirection * DefaultProjectionDistance, Camera.MonoOrStereoscopicEye.Mono);
-        Vector2 inScreenSpace = new Vector2(viewportSpace.x * Screen.width, viewportSpace.y * Screen.height);
+        Vector2 inScreenSpace = camera.WorldToScreenPoint(camera.transform.position + worldDirection * DefaultProjectionDistance, Camera.MonoOrStereoscopicEye.Mono);
         float cursorDistance = GetDistanceUnderCursor(inScreenSpace, new Ray(camera.transform.position, worldDirection), camera);
         Vector3 pos = camera.transform.position + worldDirection * cursorDistance;
         _cursor.transform.position = pos;

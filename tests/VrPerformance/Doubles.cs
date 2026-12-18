@@ -21,6 +21,9 @@ namespace HarmonyLib
     [AttributeUsage(AttributeTargets.Method)]
     public sealed class HarmonyTargetMethod : Attribute { }
 
+    [AttributeUsage(AttributeTargets.Method)]
+    public sealed class HarmonyPrepare : Attribute { }
+
     public static class AccessTools
     {
         public delegate ref TField FieldRef<T, TField>(T instance);
@@ -254,4 +257,13 @@ namespace NOVR
         internal readonly Setting ShareEyeShadows = new(true);
         internal readonly Setting HalfRateCockpitScreens = new(true);
     }
+}
+
+namespace UnityEngine.Rendering.Universal
+{
+    // Unity 6 Render Graph frame data, named in SharedEyeShadows' support check only.
+    public sealed class UniversalRenderingData { }
+    public sealed class UniversalCameraData { }
+    public sealed class UniversalLightData { }
+    public sealed class UniversalShadowData { }
 }

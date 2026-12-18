@@ -85,7 +85,7 @@ namespace UnityEngine
     {
         public static Vector2 zero => default; public float sqrMagnitude => x * x + y * y;
         public static Vector2 operator -(Vector2 a, Vector2 b) => new(a.x - b.x, a.y - b.y);
-        public static explicit operator Vector2(Vector3 a) => new(a.x, a.y);
+        public static implicit operator Vector2(Vector3 a) => new(a.x, a.y);
         public static float Distance(Vector2 a, Vector2 b) => MathF.Sqrt((a - b).sqrMagnitude);
     }
     public readonly record struct Vector3(float x, float y, float z)
@@ -138,6 +138,8 @@ namespace UnityEngine
     public sealed class Camera : Behaviour
     {
         public float nearClipPlane = .01f;
+        // This projection is centred on the view axis; the rect spans what the fixtures aim at.
+        public Rect pixelRect = new(-100000, -100000, 200000, 200000);
         public enum MonoOrStereoscopicEye
         {
             Mono

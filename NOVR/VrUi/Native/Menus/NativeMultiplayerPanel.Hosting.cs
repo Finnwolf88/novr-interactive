@@ -169,8 +169,9 @@ public partial class NativeMultiplayerPanel
         var mapLoaders = Resources.FindObjectsOfTypeAll<MapLoader>();
         for (var index = 0; index < mapLoaders.Length; index++)
         {
-            if (mapLoaders[index] != null && mapLoaders[index].TryGetMapName(mapKey, out mapName))
+            if (mapLoaders[index] != null && mapLoaders[index].TryResolveKey(mapKey, out var details) && details != null)
             {
+                mapName = details.MapName;
                 return true;
             }
         }
@@ -207,7 +208,7 @@ public partial class NativeMultiplayerPanel
             _scene = SceneManager.GetActiveScene().handle;
             _mission = MissionManager.CurrentMission;
             GameManager.OnGameStateChanged.AddListener(ContextChanged);
-            MissionManager.onMissionLoad += MissionChanged;
+            MissionManager.onMissionLoad.AddListener(this, MissionChanged);
             SceneManager.activeSceneChanged += SceneChanged;
             _observing = true;
         }
@@ -243,7 +244,7 @@ public partial class NativeMultiplayerPanel
                 return;
             _disposed = true;
             GameManager.OnGameStateChanged.RemoveListener(ContextChanged);
-            MissionManager.onMissionLoad -= MissionChanged;
+            MissionManager.onMissionLoad.RemoveListener(this);
             SceneManager.activeSceneChanged -= SceneChanged;
         }
     }

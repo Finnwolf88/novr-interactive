@@ -54,6 +54,7 @@ public class NOVRPlugin : BaseUnityPlugin
         StartupDiagnostics.CheckLayers(LayerHelper.OwnLayers, LayerMask.LayerToName);
         Compatibility.ProtonControllerCompatibility.Initialize();
         InstallPatches();
+        Rendering.RendererLayerMasks.Install();
         // BepInEx invokes plugin constructors before Scene 0 finishes loading;
         // GameObjects created that early are swept during bootstrap teardown.
         RunWhenSceneLoaded(Core.Create);

@@ -85,6 +85,7 @@ namespace UnityEngine
     public readonly record struct Quaternion(float x, float y, float z, float w)
     {
         public static Quaternion identity => new(0, 0, 0, 1);
+        public static Quaternion Inverse(Quaternion value) => new(-value.x, -value.y, -value.z, value.w);
         public static Quaternion Euler(float pitch, float yaw, float roll)
         {
             var value = System.Numerics.Quaternion.CreateFromYawPitchRoll(yaw * MathF.PI / 180, pitch * MathF.PI / 180, roll * MathF.PI / 180);

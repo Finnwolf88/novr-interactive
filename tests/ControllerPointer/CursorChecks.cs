@@ -49,6 +49,26 @@ internal static class CursorChecks
         }
 
         {
+            // Under Unity 6 XR the UI camera's pixel rect is the eye texture, not the desktop window.
+            var s = new CursorScene();
+            s.Frame();
+            s.MouseDown();
+            s.Frame();
+            s.Scene.Camera.pixelRect = new(5, 7, 10, 10);
+            s.Frame();
+            var point = s.VirtualMouse.State.position;
+            Check(!s.Cursor.IsControllerPointer && point.x >= 5 && point.x <= 15 && point.y >= 7 && point.y <= 17,
+                "The virtual mouse stays inside the UI camera's own pixel rect");
+            GameManager.controlMapper = new ControlMapper { isOpen = true };
+            s.Frame();
+            Check(s.VirtualMouse.State.position == new Vector2(Screen.width * .5f, Screen.height * .5f),
+                "The desktop-only binding screen receives the real mouse position");
+            GameManager.controlMapper = null;
+            s.MouseUp();
+            s.Frame();
+        }
+
+        {
             var s = new CursorScene();
             s.Frame();
             s.MouseDown();

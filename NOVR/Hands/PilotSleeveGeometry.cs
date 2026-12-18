@@ -489,20 +489,22 @@ internal sealed class PilotSleeveGeometry
         var result = new List<int[]>();
         while (remaining.Count > 0)
         {
-            var queue = new Queue<int>();
+            // FIFO via List: Queue<T> is ambiguous (mscorlib vs System) under Unity 6.
+            var queue = new List<int>();
             var first = remaining.First();
             remaining.Remove(first);
-            queue.Enqueue(first);
+            queue.Add(first);
             var loop = new List<int>();
             var valid = true;
             while (queue.Count > 0)
             {
-                var at = queue.Dequeue();
+                var at = queue[0];
+                queue.RemoveAt(0);
                 loop.Add(vertex[at]);
                 valid &= graph[at].Count == 2;
                 foreach (var next in graph[at])
                     if (remaining.Remove(next))
-                        queue.Enqueue(next);
+                        queue.Add(next);
             }
             if (valid)
             {

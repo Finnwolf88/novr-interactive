@@ -71,9 +71,9 @@ Check(GameHandles.FirstUnresolved(typeof(NoHandles)) == null && Counter.Initiali
     Check(StartupDiagnostics.Warnings.Count == 0 && StartupDiagnostics.Summary == "" && log.Single() == "[NOVR] Installed 80 patch classes.",
         "A normal start raises no warning and logs one line");
 
-    StartupDiagnostics.CheckGame("0.35.0_tag");
-    StartupDiagnostics.CheckGame("0.35.0_tag");
-    Check(StartupDiagnostics.Warnings.Count == 1 && StartupDiagnostics.Warnings[0].Contains("0.34.6") && StartupDiagnostics.Warnings[0].Contains("0.35.0") &&
+    StartupDiagnostics.CheckGame("0.34.6_tag");
+    StartupDiagnostics.CheckGame("0.34.6_tag");
+    Check(StartupDiagnostics.Warnings.Count == 1 && StartupDiagnostics.Warnings[0].Contains("0.35") && StartupDiagnostics.Warnings[0].Contains("0.34.6") &&
           !StartupDiagnostics.Warnings[0].Contains("tag"), "A different game version is warned about once, naming both versions");
     StartupDiagnostics.CheckLayers(new[] { 29, 30 }, layer => layer == 30 ? "OtherModUi" : null);
     Check(StartupDiagnostics.Warnings.Count == 2 && StartupDiagnostics.Warnings[1].Contains("Layer 30") && StartupDiagnostics.Warnings[1].Contains("OtherModUi"),

@@ -156,6 +156,7 @@ public class VrCameraManager : MonoBehaviour
 
         if (universalAdditionalCameraData != null && rootUniversalAdditionalCameraData != null)
             universalAdditionalCameraData.cameraStack.AddRange(rootUniversalAdditionalCameraData.cameraStack);
+        RemoveUnsupportedStackCameras(universalAdditionalCameraData);
         CacheRig(rootCamera, trackedCamera, rootUniversalAdditionalCameraData, universalAdditionalCameraData,
             rootCamera.GetComponent<global::CameraStateManager>());
         SyncBaseCameraSettings(rootCamera, trackedCamera);
@@ -176,6 +177,7 @@ public class VrCameraManager : MonoBehaviour
         trackedCameraObject.AddComponent<VrCamera>();
         trackedCameraObject.AddComponent<VrCockpitNearClip>();
         trackedCameraObject.AddComponent<VrFarClip>();
+        VrUi.Hud.PhysicalHudVrCamera.Attach(trackedCamera);
         SyncCameraStateManager(rootCamera, trackedCamera);
 
         IgnoredCameras.Add(rootCamera);
@@ -213,6 +215,8 @@ public class VrCameraManager : MonoBehaviour
         if (trackedCamera.GetComponent<VrFarClip>() == null)
             trackedCamera.gameObject.AddComponent<VrFarClip>();
         SyncBaseCameraSettings(rootCamera, trackedCamera);
+        RemoveUnsupportedStackCameras(trackedCamera.GetComponent<UniversalAdditionalCameraData>());
+        VrUi.Hud.PhysicalHudVrCamera.Attach(trackedCamera);
         SyncCameraStateManager(rootCamera, trackedCamera);
 
         IgnoredCameras.Add(rootCamera);
@@ -316,6 +320,25 @@ public class VrCameraManager : MonoBehaviour
         var dithering = root.dithering || ModConfiguration.Instance.ImageQuality.DitherGradients.Value;
         if (tracked.dithering != dithering)
             tracked.dithering = dithering;
+    }
+
+    // Nuclear Option 0.35's post-processing overlay camera (layer PP, PostProcessingRenderer)
+    // turns the whole stacked VR image black under Unity 6 multi-pass XR. Leave it out of
+    // the VR stack: the world and cockpit render normally without it.
+    private const string PostProcessingCameraName = "postProcessingRenderer";
+    private static void RemoveUnsupportedStackCameras(UniversalAdditionalCameraData? data)
+    {
+        if (data == null)
+            return;
+        var stack = data.cameraStack;
+        for (var i = stack.Count - 1; i >= 0; i--)
+        {
+            var cam = stack[i];
+            if (cam == null || cam.name != PostProcessingCameraName)
+                continue;
+            stack.RemoveAt(i);
+            Debug.Log("[NOVR] Left the game's post-processing camera out of the VR camera stack.");
+        }
     }
 
     private void HandleChildCameras(Camera parentCamera)

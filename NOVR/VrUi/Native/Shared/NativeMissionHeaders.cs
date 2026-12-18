@@ -9,7 +9,6 @@ internal static class NativeMissionHeaders
     // QuickLoadMany was removed in Nuclear Option 0.34. Skip broken headers individually.
     public static IEnumerable<(MissionKey key, MissionQuickLoad mission)> QuickLoadMany(IEnumerable<MissionKey> keys)
     {
-        var mapLoader = Object.FindObjectOfType<global::MissionSelectPanel>(true)?.MapLoader;
         foreach (var key in keys)
         {
             if (MissionSaveLoad.QuickLoadOne(key, out var mission, out var error))
@@ -19,7 +18,7 @@ internal static class NativeMissionHeaders
                 // Filtering the raw header by SinglePlayer/Multiplayer hides missions.
                 try
                 {
-                    MissionTag.AddAutoTags(mission, mapLoader);
+                    MissionTag.AddAutoTags(mission);
                 }
                 catch (System.Exception exception)
                 {

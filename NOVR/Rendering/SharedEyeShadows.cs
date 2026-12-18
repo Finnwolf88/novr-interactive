@@ -37,6 +37,23 @@ internal static class SharedEyeShadows
     private static bool _skipSlices, _announced;
     private static int _lastReuseFrame = -1000;
 
+    // Nuclear Option 0.35 moved to Unity 6, where URP renders through Render Graph: it calls the
+    // four-argument Setup overload directly and never runs Configure/Execute/RenderShadowSlice,
+    // which this feature hooks. Until it is rebuilt for Render Graph, it stays off there and
+    // shadows render per eye as URP intends (correct, just not shared).
+    internal static readonly bool Supported = typeof(MainLightShadowCasterPass).GetMethod(nameof(MainLightShadowCasterPass.Setup),
+        new[] { typeof(UniversalRenderingData), typeof(UniversalCameraData), typeof(UniversalLightData), typeof(UniversalShadowData) }) == null;
+    private static bool _reportedUnsupported;
+    private static bool PrepareAny()
+    {
+        if (!Supported && !_reportedUnsupported)
+        {
+            _reportedUnsupported = true;
+            Debug.Log("[NOVR] Sharing shadow maps between eyes is not available on Unity 6 Render Graph yet; each eye renders its own shadows.");
+        }
+        return Supported;
+    }
+
     internal static bool Enabled => ModConfiguration.Current?.ShareEyeShadows.Value == true;
     internal static void SetEnabled(bool enabled) => ModConfiguration.Instance.ShareEyeShadows.Value = enabled;
     // True while second-eye passes are actually being skipped.
@@ -52,6 +69,9 @@ internal static class SharedEyeShadows
     [HarmonyPatch(typeof(MainLightShadowCasterPass), nameof(MainLightShadowCasterPass.Setup))]
     private static class SetupPatch
     {
+        [HarmonyPrepare]
+        private static bool Prepare() => PrepareAny();
+
         [HarmonyPrefix]
         private static bool Prefix(MainLightShadowCasterPass __instance, ref RenderingData renderingData, ref bool __result)
         {
@@ -115,6 +135,9 @@ internal static class SharedEyeShadows
     [HarmonyPatch(typeof(MainLightShadowCasterPass), nameof(MainLightShadowCasterPass.Configure))]
     private static class ConfigurePatch
     {
+        [HarmonyPrepare]
+        private static bool Prepare() => PrepareAny();
+
         [HarmonyPostfix]
         private static void Postfix(MainLightShadowCasterPass __instance)
         {
@@ -126,6 +149,9 @@ internal static class SharedEyeShadows
     [HarmonyPatch(typeof(MainLightShadowCasterPass), nameof(MainLightShadowCasterPass.Execute))]
     private static class ExecutePatch
     {
+        [HarmonyPrepare]
+        private static bool Prepare() => PrepareAny();
+
         [HarmonyPrefix]
         private static void Prefix(MainLightShadowCasterPass __instance) => _skipSlices = ReferenceEquals(_reusing, __instance);
 
@@ -143,6 +169,9 @@ internal static class SharedEyeShadows
     [HarmonyPatch]
     private static class RenderShadowSlicePatch
     {
+        [HarmonyPrepare]
+        private static bool Prepare() => PrepareAny();
+
         [HarmonyTargetMethod]
         private static MethodBase TargetMethod() => AccessTools.Method(typeof(ShadowUtils), nameof(ShadowUtils.RenderShadowSlice), new[]
         {

@@ -176,6 +176,7 @@ try
     Fresh("Circle", "again").Shape.Value = GazeCueShape.Circle;
     Check(Fresh(null, "again").Shape.Value == GazeCueShape.Circle, "A circle picked after the switch stays a circle");
     CandidateChecks.Run(Check);
+    PhysicalHudCandidateChecks.Run(Check);
     CandidateChecks.ResetContext();
     DynamicMap.GetFactionModeCalls = 0;
     var outSide = CandidateChecks.Marker(new Vector3(200, 0, 1000));

@@ -15,7 +15,7 @@ An experimental OpenXR VR mod for [Nuclear Option](https://store.steampowered.co
 ## Overview
 
 - **Latest release:** **0.4.9.0** — [Release notes](docs/RELEASE_0.4.9.0.md)
-- **Game version:** Targets Nuclear Option **0.34.6** (with runtime compatibility fallbacks for **0.34.2+**)
+- **Game version:** Targets Nuclear Option **0.35** (Unity 6). Use 0.4.9.0 for 0.34.x.
 - **VR runtime:** PC VR via **OpenXR** on DirectX 11 (Windows native and Linux via Proton/DXVK)
 - **Tested headsets & controllers:** Valve Steam Frame, Meta Quest 3 (via SteamVR / Steam Link), Valve Index, HP Reverb G2, and standard OpenXR Touch motion controllers
 
