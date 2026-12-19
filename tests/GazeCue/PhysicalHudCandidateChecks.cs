@@ -62,6 +62,22 @@ internal static class PhysicalHudCandidateChecks
         manager.ActiveMarkers.RemoveAt(0);
         check(TargetCueCandidates.PickUnit(hud) == null, "physical HUD: a unit behind the head is never picked");
 
+        manager.ActiveMarkers.Clear();
+        var enemy = new FactionHQ();
+        var gazed = Add(manager, new Vector3(0, 0, 5000), new Unit { NetworkHQ = enemy });
+        var threat = Add(manager, new Vector3(250, 0, 5000), new Unit { NetworkHQ = enemy });
+        threat.definition.Threat = 1.5f;
+        gazed.definition.Threat = 1f;
+        ModConfiguration.Instance.LookCue.LockPriority.Value = GazeLockPriority.Game;
+        check(TargetCueCandidates.PickUnit(hud) == gazed, "physical HUD, Game priority: the unit under the cue beats a bigger threat off to the side");
+        head.transform.rotation = Quaternion.Euler(0, 2.6f, 0);
+        check(TargetCueCandidates.PickUnit(hud) == threat, "physical HUD, Game priority: looking at the other unit picks it");
+        head.transform.rotation = Quaternion.identity;
+        var far = Add(manager, new Vector3(0, 0, 5000), new Unit { NetworkHQ = enemy });
+        far.definition.Threat = 5f;
+        check(TargetCueCandidates.PickUnit(hud) == far, "physical HUD, Game priority: at the same angle the bigger threat wins");
+        ModConfiguration.Instance.LookCue.LockPriority.Value = GazeLockPriority.UnitsBeforeMissiles;
+
         hud.drawUnitMarkers = true;
         check(TargetCueCandidates.PickUnit(hud) == null, "legacy HUD: the physical marker list is not used");
         PhysicalHUDMarkerManager.i = null;

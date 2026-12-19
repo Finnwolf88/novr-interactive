@@ -164,6 +164,15 @@ namespace NOVR.VrUi.Hud
         internal static void Attach(UnityEngine.Camera trackedCamera) => Attached.Add(trackedCamera);
     }
 }
+namespace NOVR.Rendering
+{
+    // VR post-processing is a URP camera flag; the fixture only records that the rig attaches it.
+    internal static class VrPostProcessing
+    {
+        internal static readonly List<UnityEngine.Camera> Attached = new();
+        internal static void Attach(UnityEngine.Camera trackedCamera) => Attached.Add(trackedCamera);
+    }
+}
 namespace UnityEngine.XR
 {
     internal static class XRSettings

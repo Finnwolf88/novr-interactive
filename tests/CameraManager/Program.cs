@@ -71,6 +71,7 @@ Check(tracked.fieldOfView == 75 && tracked.tag == "MainCamera" && main.tag == "U
 Check(tracked.GetComponent<UniversalAdditionalCameraData>()!.cameraStack.Single() == overlay, "Native overlay stack is copied without the post-processing camera");
 Check(originalData.cameraStack.Count == 2, "The native camera keeps its own stack");
 Check(NOVR.VrUi.Hud.PhysicalHudVrCamera.Attached.Contains(tracked), "The tracked view gets the Physical3D HUD camera");
+Check(NOVR.Rendering.VrPostProcessing.Attached.Contains(tracked), "The tracked view gets the VR post-processing driver");
 var trackedData = tracked.GetComponent<UniversalAdditionalCameraData>()!;
 Check(trackedData.antialiasing == AntialiasingMode.None,
     "By default the tracked view skips the native camera's costly post-process anti-aliasing");

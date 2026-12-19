@@ -35,6 +35,17 @@ public class Unit
 {
     public bool disabled;
     public FactionHQ? NetworkHQ;
+    public UnitDefinition definition = new();
+}
+public sealed class UnitDefinition
+{
+    // Fixture threat + opportunity for the selected weapon.
+    public float Opportunity, Threat;
+}
+public readonly struct OpportunityThreat(float opportunity, float threat)
+{
+    public readonly float opportunity = opportunity;
+    public readonly float threat = threat;
 }
 public struct PersistentID
 {
@@ -67,6 +78,8 @@ public sealed class Cockpit
 }
 public sealed class WeaponStation
 {
+    public OpportunityThreat CalcOpportunityThreat(UnitDefinition definition, Unit attachedUnit) =>
+        new(definition.Opportunity, definition.Threat);
 }
 public sealed class WeaponManager
 {

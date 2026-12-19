@@ -178,6 +178,7 @@ public class VrCameraManager : MonoBehaviour
         trackedCameraObject.AddComponent<VrCockpitNearClip>();
         trackedCameraObject.AddComponent<VrFarClip>();
         VrUi.Hud.PhysicalHudVrCamera.Attach(trackedCamera);
+        Rendering.VrPostProcessing.Attach(trackedCamera);
         SyncCameraStateManager(rootCamera, trackedCamera);
 
         IgnoredCameras.Add(rootCamera);
@@ -217,6 +218,7 @@ public class VrCameraManager : MonoBehaviour
         SyncBaseCameraSettings(rootCamera, trackedCamera);
         RemoveUnsupportedStackCameras(trackedCamera.GetComponent<UniversalAdditionalCameraData>());
         VrUi.Hud.PhysicalHudVrCamera.Attach(trackedCamera);
+        Rendering.VrPostProcessing.Attach(trackedCamera);
         SyncCameraStateManager(rootCamera, trackedCamera);
 
         IgnoredCameras.Add(rootCamera);

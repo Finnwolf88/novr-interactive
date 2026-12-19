@@ -126,7 +126,6 @@ internal static class TargetCueCandidates
         var origin = head.transform.position;
         var game = rank && priority == GazeLockPriority.Game;
         var station = game && hud.aircraft.weaponManager != null ? hud.aircraft.weaponManager.currentWeaponStation : null;
-        var designator = hud.targetDesignator.gameObject;
         var bestAlignment = MinimumAlignment;
         var bestTier = int.MaxValue;
         var bestScore = float.NegativeInfinity;
@@ -150,9 +149,18 @@ internal static class TargetCueCandidates
                 continue;
             if (!rank)
                 return unit;
-            if (game && hud.TryGetMarker(unit, out var marker) && marker != null)
+            if (game)
             {
-                var score = marker.AssessPriority(hud.aircraft, designator, station);
+                // The game's own formula, with the angle from the cue in place of the
+                // canvas distance to the designator: the Physical3D HUD no longer moves
+                // the legacy marker images that AssessPriority measures.
+                var weight = .1f;
+                if (station != null && unit.NetworkHQ != null && unit.NetworkHQ != hud.aircraft.NetworkHQ)
+                {
+                    var assessment = station.CalcOpportunityThreat(unit.definition, hud.aircraft);
+                    weight = Mathf.Max(assessment.opportunity + assessment.threat, .2f);
+                }
+                var score = weight / (Mathf.Sqrt(distanceSquared) * Mathf.Max(1f - alignment, 1e-6f));
                 if (score > bestScore)
                 {
                     bestScore = score;
