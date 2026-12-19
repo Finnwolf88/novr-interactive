@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../NOVR/VrUi/Hud/HudStartupTiming.cs" Link="HudStartupTiming.cs" />
+    <Compile Include="../../NOVR/VrUi/Hud/VisorMotion.cs" Link="VisorMotion.cs" />
     <Compile Include="../../NOVR/VrUi/Hud/PitchCompassBehavior.cs" Link="PitchCompassBehavior.cs" />
     <Compile Include="../../NOVR/VrUi/HarmonyPatches/AirbaseOverlayViewPositionPatch.cs" Link="AirbaseOverlayViewPositionPatch.cs" />
     <Compile Include="../../NOVR/Compatibility/GameField.cs" Link="GameField.cs" />

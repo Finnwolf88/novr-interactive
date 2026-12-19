@@ -314,6 +314,14 @@ internal sealed class ControllerUiPointer
         var threshold = _system!.pixelDragThreshold;
         if (!data.dragging && (!data.useDragThreshold || (data.position - data.pressPosition).sqrMagnitude >= threshold * threshold))
         {
+            // A trigger squeeze can move the ray past Unity's pixel threshold
+            // while still pointing at the same weapon. Keep that row's click
+            // until the ray leaves it. Crossing rows starts the normal drag.
+            if (data.useDragThreshold && data.eligibleForClick && data.pointerPress != null &&
+                data.pointerPress.GetComponent<Toggle>() != null && data.pointerDrag.GetComponent<ScrollRect>() != null &&
+                data.pointerPress.GetComponentInParent<TMPro.TMP_Dropdown>() != null &&
+                ExecuteEvents.GetEventHandler<IPointerClickHandler>(data.pointerCurrentRaycast.gameObject) == data.pointerPress)
+                return;
             ExecuteEvents.Execute(data.pointerDrag, data, ExecuteEvents.beginDragHandler);
             data.dragging = true;
         }

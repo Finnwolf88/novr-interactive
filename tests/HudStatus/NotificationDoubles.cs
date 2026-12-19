@@ -42,7 +42,7 @@ namespace HarmonyLib
     [AttributeUsage(AttributeTargets.Method)]
     public sealed class HarmonyPostfix : Attribute { }
 }
-public sealed class MessageFeed { }
+public sealed class MessageFeed { public bool NoText { get; set; } }
 namespace NOVR.VrUi.SpecialBehavior
 {
     internal static class HudWidgetProfiles
@@ -59,6 +59,8 @@ public sealed class MessageUI
 {
     public TMPro.TextMeshProUGUI killFeedText = null!, messageText = null!;
     public ChatBox chat = null!;
+    public MessageFeed messageFeed = new();
+    public UnityEngine.UI.Image backgroundImage = null!;
 }
 public sealed class ChatBox : UnityEngine.MonoBehaviour { }
 public enum GameState { SinglePlayer, Multiplayer, Menu }

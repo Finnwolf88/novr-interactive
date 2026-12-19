@@ -97,10 +97,12 @@ Near(lowerGroup.alpha, .09f, "Secondary declutter multiplies original native alp
 var incoming = new GameObject("Incoming missile");
 incoming.transform.SetParent(threats.transform, false);
 Invoke(lowerReadability, "LateUpdate");
-Check(Backplate(lower).enabled, "Unreplaced native missile fallback retains optional contrast");
+Check(!Backplate(lower).enabled, "An incoming threat cannot bring back the vacant map background");
 Near(lowerGroup.alpha, .6f, "Incoming native missile restores original alpha");
 Invoke(lowerReadability, "LateUpdate");
-Check(Backplate(lower).enabled && threats.activeInHierarchy && incoming.activeInHierarchy,
+CockpitHudWidgets.MapOwned = false;
+Invoke(lowerReadability, "LateUpdate");
+Check(!Backplate(lower).enabled && threats.activeInHierarchy && incoming.activeInHierarchy,
     "The native missile list remains visible with the kill feed enabled");
 incoming.transform.SetParent(null, false);
 var map = new GameObject("DynamicMap");

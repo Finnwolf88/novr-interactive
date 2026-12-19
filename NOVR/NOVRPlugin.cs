@@ -8,16 +8,16 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.XR;
 
-[assembly: AssemblyVersion("0.5.0.10")]
-[assembly: AssemblyFileVersion("0.5.0.10")]
-[assembly: AssemblyInformationalVersion("0.5.0.10")]
+[assembly: AssemblyVersion("0.5.0.11")]
+[assembly: AssemblyFileVersion("0.5.0.11")]
+[assembly: AssemblyInformationalVersion("0.5.0.11")]
 
 namespace NOVR;
 
 [BepInPlugin(
     "deltawing.novr",
     "NOVR Interactive",
-    "0.5.0.10")]
+    "0.5.0.11")]
 public class NOVRPlugin : BaseUnityPlugin
 {
     public static string ModFolderPath { get; private set; } = string.Empty;

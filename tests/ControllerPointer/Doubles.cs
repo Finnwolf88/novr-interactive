@@ -145,6 +145,8 @@ namespace UnityEngine
     public sealed class Camera : Behaviour
     {
         public float nearClipPlane = .01f;
+        public Rect pixelRect = new(0, 0, Screen.width, Screen.height);
+        public Vector2 ProjectionCenter;
         public enum MonoOrStereoscopicEye
         {
             Mono
@@ -152,13 +154,18 @@ namespace UnityEngine
         public Vector3 WorldToScreenPoint(Vector3 point, MonoOrStereoscopicEye eye)
         {
             point = transform.InverseTransformPoint(point);
-            return new(point.x / point.z * 1000, point.y / point.z * 1000, point.z);
+            return new(ProjectionCenter.x + point.x / point.z * 1000, ProjectionCenter.y + point.y / point.z * 1000, point.z);
         }
-        public Ray ScreenRay(Vector2 p) => new(transform.position, transform.rotation * Vector3.From(N.Vector3.Normalize(new(p.x / 1000, p.y / 1000, 1))));
+        public Ray ScreenRay(Vector2 p)
+        {
+            p -= ProjectionCenter;
+            return new(transform.position, transform.rotation * Vector3.From(N.Vector3.Normalize(new(p.x / 1000, p.y / 1000, 1))));
+        }
+        public Ray ScreenPointToRay(Vector3 p, MonoOrStereoscopicEye eye) => ScreenRay((Vector2)p);
         public Vector3 WorldToViewportPoint(Vector3 p, MonoOrStereoscopicEye eye)
         {
             var screen = WorldToScreenPoint(p, eye);
-            return new(screen.x / Screen.width, screen.y / Screen.height, screen.z);
+            return new((screen.x - pixelRect.x) / pixelRect.width, (screen.y - pixelRect.y) / pixelRect.height, screen.z);
         }
     }
     public enum RenderMode
@@ -220,7 +227,15 @@ namespace UnityEngine.EventSystems
     {
         public static EventSystem? current; public int pixelDragThreshold = 5; public GameObject? currentSelectedGameObject;
         public void SetSelectedGameObject(GameObject? target, PointerEventData data) => currentSelectedGameObject = target;
-        public void RaycastAll(PointerEventData data, List<RaycastResult> results) => results.Clear();
+        public Vector2 LastRaycast;
+        public GameObject? MouseSurface;
+        public void RaycastAll(PointerEventData data, List<RaycastResult> results)
+        {
+            results.Clear();
+            LastRaycast = data.position;
+            if (MouseSurface != null)
+                results.Add(new RaycastResult { gameObject = MouseSurface });
+        }
     }
     public class BaseRaycaster : Behaviour
     {

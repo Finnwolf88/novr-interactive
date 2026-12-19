@@ -8,5 +8,7 @@
     <Compile Include="../../NOVR/FlightControls/CockpitMaterials.cs" Link="CockpitMaterials.cs" />
     <Compile Include="../../NOVR/Hands/PilotHandUiDepth.cs" Link="PilotHandUiDepth.cs" />
     <Compile Include="../../NOVR/FlightControls/FlightControlUiDepth.cs" Link="FlightControlUiDepth.cs" />
+    <Compile Include="../../NOVR/FlightControls/HammerheadView.cs" Link="HammerheadView.cs" />
+    <Compile Include="../../NOVR/FlightControls/WireframeHandle.cs" Link="WireframeHandle.cs" />
   </ItemGroup>
 </Project>

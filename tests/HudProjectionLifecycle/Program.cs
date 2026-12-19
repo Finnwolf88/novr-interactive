@@ -224,4 +224,35 @@ U.Destroy(aircraft.rb);
 ResetProjection();
 AirbaseTick();
 Check(VrHudProjection.Lines.Count == 3, "Lost aircraft rigidbody stops only glide projection while valid runway borders remain");
+// Live 0.35 instrument timings are set on each aircraft's loading screen.
+var boot = new HudStartupTiming();
+Check(boot.Waiting && boot.Ladder(boot.Elapsed(150)) == 0 && boot.App(boot.Elapsed(150), 0) == 0,
+    "No elapsed time before first throttle and the native HUD marker");
+boot.Start(30);
+Check(!boot.Waiting && boot.Ladder(boot.Elapsed(30.45f)) == 0, "Native initial delay");
+Check(boot.Ladder(.65f) > .8f && boot.Ladder(.65f) < 1 && boot.Tape(.65f) == 0, "Ladder unfolds first");
+Check(boot.Ladder(.91f) == 1 && boot.Tape(.91f) > 0 && boot.Index(.91f) == 0, "Tape follows ladder");
+Check(boot.Index(1.05f) > 0 && boot.Screen(1.05f) == 0, "Heading pointer follows tape");
+Check(boot.Screen(1.2f) > 0 && boot.App(1.2f, 0) == 0, "Startup readout before instruments");
+for (int slot = 0; slot < 18; slot++)
+{
+    var t = 1.35f + slot * .1f;
+    Check(boot.App(t, slot) > 0 && boot.App(t, slot) < 1 && boot.App(t, slot + 1) == 0 &&
+        (slot == 0 || boot.App(t, slot - 1) == 1), $"Only instrument {slot} is transitioning");
+}
+boot.Start(33);
+Check(boot.Elapsed(33) == 3 && !boot.Done(3, 18), "Duplicate completion signal preserves elapsed time");
+Check(boot.Progress(3.2f, 18) == 1 && !boot.Done(3.2f, 18) && boot.Done(3.4f, 18), "Hold full progress then leave");
+var otherBoot = new HudStartupTiming(delay: 1f, ladder: 0, tape: .1f, step: .25f);
+Check(otherBoot.Waiting && otherBoot.Ladder(.999f) == 0 && otherBoot.Ladder(1f) == 1 &&
+    otherBoot.App(1.55f, 0) > 0 && otherBoot.App(1.55f, 1) == 0, "Re-entry uses the next aircraft's durations");
+var visor = new VisorMotion();
+float Look(float degrees, float delta = .25f) => visor.Advance(degrees, 12, 8, delta);
+Check(Look(12) == 0 && !visor.Docked, "Stay forward at the exact dock boundary");
+Check(Look(13, .125f) == .5f && visor.Docked, "A turn starts the native quarter-second movement");
+Check(Look(11, 0) == .5f && Look(10, .125f) == 1, "Pause freezes the transition and the dead band permits completion");
+Check(Look(8) == 1 && Look(7, .125f) == .5f, "The separate return boundary avoids flutter");
+Check(Look(9, .125f) == 0 && !visor.Docked, "Instruments settle back on forward HUD");
+Check(Look(100, 3) == 1 && Look(0, 3) == 0, "A long frame cannot overshoot either endpoint");
+Check(Look(15, .1f) > 0 && Look(0, .1f) == 0, "A brief glance can immediately reverse course");
 Console.WriteLine($"{count} source-linked HUD projection lifecycle checks passed (Unity/game boundary doubles; no rendered/headset claim).");

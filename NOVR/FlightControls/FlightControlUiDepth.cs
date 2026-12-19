@@ -109,6 +109,9 @@ internal sealed class FlightControlUiDepth : MonoBehaviour
         var widgets = CockpitHudWidgets.Instance;
         var ready = ModConfiguration.Instance.ControlsHideWidgets.Value && UnityEngine.XR.XRSettings.enabled &&
             gameRoot != null && uiRoot != null && controls != null &&
+            // Hammerhead wires already draw here. A separate solid depth copy
+            // would punch a filled silhouette through the panels behind them.
+            controls.gameObject.layer != (int)LayerHelper.GetVrUiLayer() &&
             widgets != null && widgets.Available && widgets.HasVisibleWidgets &&
             CameraStateManager.cameraMode == CameraMode.cockpit;
         if (!ready || !EnsureMaterial())

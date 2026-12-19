@@ -24,6 +24,7 @@
     <Compile Include="../../NOVR/FlightControls/FlightControlMath.cs" Link="FlightControlMath.cs" />
     <Compile Include="../../NOVR/FlightControls/ControlMirrorMath.cs" Link="ControlMirrorMath.cs" />
     <Compile Include="../../NOVR/FlightControls/ControlOutlineGeometry.cs" Link="ControlOutlineGeometry.cs" />
+    <Compile Include="../../NOVR/FlightControls/CockpitWireGeometry.cs" Link="CockpitWireGeometry.cs" />
     <Compile Include="../../NOVR/Feedback/StickLimitFeedback.cs" Link="StickLimitFeedback.cs" />
     <Compile Include="../../NOVR/Feedback/StickMotionFeedback.cs" Link="StickMotionFeedback.cs" />
     <Compile Include="../../NOVR/Feedback/HandleReachFeedback.cs" Link="HandleReachFeedback.cs" />

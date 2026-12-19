@@ -10,6 +10,7 @@ ArticulationChecks.Run(Check);
 ContactChecks.Run(Check);
 GloveBoneChecks.Run(Check);
 GloveResourceChecks.Run(Check);
+GloveWireframeChecks.Run(Check);
 SleeveResourceChecks.Run(Check);
 {
     var pilot = new GameObject("helmetCamPoint").transform;

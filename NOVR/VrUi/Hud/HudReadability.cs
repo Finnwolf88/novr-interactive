@@ -55,11 +55,11 @@ internal sealed class HudReadability : MonoBehaviour
             transform.localScale = _baseScale * (config.HudPanelScale.Value * ratio);
         }
         var incomingMissile = _secondary && _threats != null && _threats.transform.childCount > 0;
-        // The map moves to its own slot. Native missile warnings stay here,
-        // with full native alpha even when the rest of the panel is dimmed.
-        var mapMoved = _secondary && CockpitHudWidgets.Owns("map") && GetComponentInChildren<DynamicMap>(true) == null;
+        // Each native threat row already draws its own contrast. Never light
+        // up the entire empty 400px map slot when a missile arrives.
         if (_backplate != null)
-            _backplate.enabled = config.HudContrast.Value && (!mapMoved || incomingMissile);
+            _backplate.enabled = config.HudContrast.Value &&
+                (!_secondary || GetComponentInChildren<DynamicMap>(false) != null);
         _group?.Apply(_secondary && config.HudDeclutter.Value && !incomingMissile ? .15f : 1f);
     }
 

@@ -16,6 +16,10 @@ internal sealed class CockpitAlerts : MonoBehaviour
         AccessTools.FieldRefAccess<MessageUI, TextMeshProUGUI>("killFeedText");
     private static readonly AccessTools.FieldRef<MessageUI, ChatBox> ChatOf =
         AccessTools.FieldRefAccess<MessageUI, ChatBox>("chat");
+    private static readonly AccessTools.FieldRef<MessageUI, MessageFeed> MessagesOf =
+        AccessTools.FieldRefAccess<MessageUI, MessageFeed>("messageFeed");
+    private static readonly AccessTools.FieldRef<MessageUI, Image> BackgroundOf =
+        AccessTools.FieldRefAccess<MessageUI, Image>("backgroundImage");
     // The layout editor and feed share one design size. Keep the text inset
     // from the frame while changing its scale independently of the widget.
     private static readonly Vector2 WindowSize = CockpitHudWidgets.Size("feed");
@@ -24,6 +28,8 @@ internal sealed class CockpitAlerts : MonoBehaviour
     internal static bool InRecovery => Instance?._recovering == true;
 
     private CockpitNotificationMirror? _feed;
+    private Image? _nativeBackground;
+    private HudGraphicVisibilityLease? _hideBackground;
     private RectTransform? _feedRoot;
     private Canvas? _feedCanvas;
     private Image? _feedBackplate;
@@ -90,8 +96,9 @@ internal sealed class CockpitAlerts : MonoBehaviour
         if (widget && CockpitHudWidgets.Instance != null)
             _feedPose = CockpitHudWidgets.Instance.GetCockpitPose("feed");
         var chat = ChatOf(messages!);
+        var chatOpen = chat != null && chat.gameObject.activeSelf;
         var unobstructed = APIBus.MainCamera != null && !PlayerSettings.cinematicMode && !DynamicMap.mapMaximized &&
-            !CursorManager.GetFlag(CursorFlags.GameMenu) && (chat == null || !chat.gameObject.activeSelf) &&
+            !CursorManager.GetFlag(CursorFlags.GameMenu) && !chatOpen &&
             !WristMenu.IsOpen && !NativeRadialMenuState.IsBlockingInput && (GameManager.controlMapper == null || !GameManager.controlMapper.isOpen);
         var cockpitReady = widget && cameraState != null && cameraState.followingUnit == aircraft &&
             GameManager.flightControlsEnabled && Time.timeScale > 0;
@@ -104,6 +111,10 @@ internal sealed class CockpitAlerts : MonoBehaviour
         // Keep the native geometry culled across map, menu and chat transitions.
         _feed!.Refresh(visible, Settings.Feed.Value, true, external ? _feedPose.Opacity : 1, true,
             external ? _feedPose.TextScale : CockpitHudWidgets.GetTextScale("feed"));
+        // MessageUI keeps the shared chat backing active for kills alone. Cull
+        // only its Image, never the parent containing HQ messages and chat.
+        // Use the game's feed state because the TMP getter can return stale text.
+        SetNativeBackground(BackgroundOf(messages!), !chatOpen && MessagesOf(messages!)?.NoText == true);
         // Keep the native lease alive while empty. The compact canvas can
         // sleep until there is text to draw, including after a source swap.
         if (_feedRoot!.gameObject.activeSelf != _feed.Visible)
@@ -117,6 +128,20 @@ internal sealed class CockpitAlerts : MonoBehaviour
                 _feedBackplate.color = new Color(.015f, .025f, .03f, _feedPose.Background);
         }
         CockpitHudWidgets.SetHasContent("feed", !external && _feed.Visible);
+    }
+
+    private void SetNativeBackground(Image? image, bool hide)
+    {
+        if (!ReferenceEquals(image, _nativeBackground))
+        {
+            _hideBackground?.Release();
+            _hideBackground = null;
+            _nativeBackground = image;
+        }
+        if (hide && image != null && image.isActiveAndEnabled)
+            (_hideBackground ??= new HudGraphicVisibilityLease(image)).Apply();
+        else
+            _hideBackground?.Restore();
     }
 
     internal static bool LostCockpit(Aircraft? aircraft)
@@ -201,6 +226,7 @@ internal sealed class CockpitAlerts : MonoBehaviour
     private void ReleaseSource()
     {
         _feedMode = CockpitFeedMode.Native;
+        SetNativeBackground(null, false);
         _feed?.Release();
         _feed = null;
         if (_feedRoot != null)

@@ -1,6 +1,6 @@
 # Native Linux preview for Nuclear Option 0.35
 
-NOVR 0.5.0.10 targets Steam build 27462665. Both players use Unity 6000.3.28f1, OpenXR, multipass stereo and the same cockpit recorder. Windows defaults to D3D11 through Proton. Linux uses Vulkan with [LinuxXR 0.3.3](https://github.com/Tyroonis/UnityXR-Linux/releases/tag/v0.3.3). A simulated OpenXR system verified Vulkan submission and controller discovery. Physical headset behavior and performance need a live flight.
+NOVR 0.5.0.11 targets Steam build 27462665. Both players use Unity 6000.3.28f1, OpenXR, multipass stereo and the same cockpit recorder. Windows defaults to D3D11 through Proton. Linux uses Vulkan with [LinuxXR 0.3.3](https://github.com/Tyroonis/UnityXR-Linux/releases/tag/v0.3.3). A simulated OpenXR system verified Vulkan submission and controller discovery. Physical headset behavior and performance need a live flight.
 
 ## SteamVR startup fix
 

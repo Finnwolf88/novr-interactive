@@ -760,6 +760,7 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
             var position = frameOrigin + frameRotation * pose.Position;
             var rotation = frameRotation * Quaternion.Euler(pose.Euler);
             var wristAlpha = WristAlpha(pair.Key, widget, position, rotation);
+            if (!_editing) wristAlpha *= VrHudStartup.PanelAlpha(pair.Key);
             var show = ready && frameReady && wristAlpha > .001f && (pose.Visible || _editing);
             if (widget.RootGroup.alpha != wristAlpha)
                 widget.RootGroup.alpha = wristAlpha;

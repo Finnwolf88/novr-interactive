@@ -488,6 +488,7 @@ foreach (var wheel in new[] { false, true })
         "Disabled rows clear the pressed outline and reject mouse and controller hover");
 }
 checks += CursorChecks.Run();
+checks += DropdownChecks.Run();
 checks += MapChecks.Run();
 Console.WriteLine($"Controller pointer: {checks} assertions passed (production cursor, focus, dispatch and ownership; no headset simulation).");
 

@@ -235,7 +235,7 @@ public sealed partial class MotionFlightController : MonoBehaviour
             ConfigureAuxiliaryControls(aircraft);
             try
             {
-                _visuals = new MotionControlVisuals(trackingRoot);
+                _visuals = new MotionControlVisuals(trackingRoot, HammerheadView.IsActive(aircraft));
                 _visuals.UseAircraftModels(aircraft);
             }
             catch (System.Exception exception)
@@ -246,7 +246,7 @@ public sealed partial class MotionFlightController : MonoBehaviour
                 Suspend();
                 return;
             }
-            Debug.Log($"[NOVR] Created motion control models for {aircraft.name}; tracking root={trackingRoot.name}, camera={APIBus.MainCamera?.name}, cockpit layer={(int)LayerHelper.Layers.Cockpit}.");
+            Debug.Log($"[NOVR] Created motion control models for {aircraft.name}; tracking root={trackingRoot.name}, camera={APIBus.MainCamera?.name}, cockpit layer={_visuals.Root.gameObject.layer}.");
             ResetGrips();
         }
 
@@ -454,7 +454,7 @@ public sealed partial class MotionFlightController : MonoBehaviour
             return Blocked("Headset tracking is unavailable");
         // Match TrackedControllers: runtime focus and tracking own input, not
         // the optional wear-sensor value, which can remain false on streaming.
-        trackingRoot = camera.transform.parent;
+        trackingRoot = HammerheadView.TrackingRoot(aircraft, camera.transform.parent);
         return true;
     }
 

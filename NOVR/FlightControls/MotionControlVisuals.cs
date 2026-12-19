@@ -25,16 +25,17 @@ internal sealed class MotionControlVisuals : IDisposable
     private readonly Transform _stickHand, _throttleHand, _rail;
     private readonly Transform _sliderParts, _collectiveParts, _collectiveJoint, _collectiveShaft;
     private ControlHoverOutline? _stickOutline, _throttleOutline, _collectiveOutline;
+    private readonly WireframeHandle? _stickWires, _throttleWires;
     private readonly Material _baseMaterial, _idleMaterial, _handMaterial;
     private NativeControlModel? _nativeStick, _nativeThrottle;
     private MirroredControlGeometry? _fallbackStickMirror, _fallbackThrottleMirror;
-    private bool _mirrored;
+    private bool? _mirrored;
     private readonly List<Renderer> _fallbackStick = new(), _fallbackThrottle = new();
     private float _lastTravel = -1;
     private bool? _lastCollective;
     private readonly Dictionary<Mesh, Mesh> _shadedMeshes = new();
 
-    public MotionControlVisuals(Transform trackingRoot)
+    public MotionControlVisuals(Transform trackingRoot, bool wireframe)
     {
         Root = Child("NOVR Motion Flight Controls", trackingRoot);
         try
@@ -71,9 +72,17 @@ internal sealed class MotionControlVisuals : IDisposable
             _throttleHand = Shape("Throttle Hand", PrimitiveType.Sphere, Root, Vector3.zero, Vector3.one * 0.025f, _handMaterial).transform;
             // Capture the hulls before mirroring, so the same winding correction
             // applies to both hands without negative-scale render transforms.
-            _stickOutline = ControlHoverOutline.TryCreate(_stickBase, _stickPivot.GetComponentsInChildren<Renderer>(true));
-            _throttleOutline = ControlHoverOutline.TryCreate(_throttleBase, _sliderParts.GetComponentsInChildren<Renderer>(true));
-            _collectiveOutline = ControlHoverOutline.TryCreate(_throttleBase, _collectiveParts.GetComponentsInChildren<Renderer>(true));
+            if (wireframe)
+            {
+                _stickWires = new WireframeHandle();
+                _throttleWires = new WireframeHandle();
+            }
+            else
+            {
+                _stickOutline = ControlHoverOutline.TryCreate(_stickBase, _stickPivot.GetComponentsInChildren<Renderer>(true));
+                _throttleOutline = ControlHoverOutline.TryCreate(_throttleBase, _sliderParts.GetComponentsInChildren<Renderer>(true));
+                _collectiveOutline = ControlHoverOutline.TryCreate(_throttleBase, _collectiveParts.GetComponentsInChildren<Renderer>(true));
+            }
             _fallbackStickMirror = new MirroredControlGeometry(_stickBase, _stickBase.GetComponentsInChildren<MeshFilter>(true));
             var fallbackGeometry = new List<MeshFilter>();
             foreach (var group in new[] { _rail, _sliderParts, _collectiveParts, _collectiveJoint, _collectiveShaft })
@@ -97,6 +106,8 @@ internal sealed class MotionControlVisuals : IDisposable
         if (_nativeThrottle != null)
             foreach (var renderer in _fallbackThrottle)
                 renderer.enabled = false;
+        if (_stickWires != null && APIBus.CockpitHudCamera != null && Root.parent == APIBus.CockpitHudCamera.transform.parent)
+            LayerHelper.SetLayerRecursive(Root, LayerHelper.GetVrUiLayer());
         SetMirrored(ModConfiguration.Instance.MotionControls.LeftHanded.Value);
         _active = this;
     }
@@ -122,10 +133,16 @@ internal sealed class MotionControlVisuals : IDisposable
         if (_mirrored == mirrored)
             return;
         _mirrored = mirrored;
+        // Restore the mesh filters before the geometry swaps, then derive
+        // the new edges once from the selected left/right handle.
+        _stickWires?.Clear();
+        _throttleWires?.Clear();
         _fallbackStickMirror?.SetMirrored(mirrored);
         _fallbackThrottleMirror?.SetMirrored(mirrored);
         _nativeStick?.SetMirrored(mirrored);
         _nativeThrottle?.SetMirrored(mirrored);
+        _stickWires?.Bind(ref _nativeStick, _fallbackStick, _stickHand.GetComponent<Renderer>());
+        _throttleWires?.Bind(ref _nativeThrottle, _fallbackThrottle, _throttleHand.GetComponent<Renderer>());
     }
 
     public void Update(Vector3 stick, Vector3 throttle, float travel, Quaternion stickRotation,
@@ -170,6 +187,8 @@ internal sealed class MotionControlVisuals : IDisposable
         }
         var stickState = stickHeld || CockpitLayout.Held(CockpitLayout.Element.Stick) ? 2 : stickNear ? 1 : 0;
         var throttleState = throttleHeld || CockpitLayout.Held(CockpitLayout.Element.Throttle) ? 2 : throttleNear ? 1 : 0;
+        _stickWires?.Refresh(stickState);
+        _throttleWires?.Refresh(throttleState);
         _nativeStick?.Highlight(stickState);
         _nativeThrottle?.Highlight(throttleState);
         _stickOutline?.SetVisible(_nativeStick == null && stickState == 1);
@@ -231,6 +250,8 @@ internal sealed class MotionControlVisuals : IDisposable
     {
         if (_active == this)
             _active = null;
+        _stickWires?.Dispose();
+        _throttleWires?.Dispose();
         _fallbackStickMirror?.Dispose();
         _fallbackThrottleMirror?.Dispose();
         _stickOutline?.Dispose();

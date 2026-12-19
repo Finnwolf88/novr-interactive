@@ -44,6 +44,8 @@ public class VrUiCursor : NOVRBehaviour
     private readonly ControllerButtonGate _mouseRight = new(), _mouseMiddle = new();
     private readonly UiPointerOwnership _pointerOwnership = new();
     private readonly List<RaycastResult> _mouseRaycastResults = new();
+    private static readonly Vector2 OffScreen = new(-10000, -10000);
+    private Vector2 _mouseScreenPoint = OffScreen;
     private EventSystem? _mouseRaycastSystem;
     private PointerEventData? _mouseRaycastData;
     private LineRenderer? _laser;
@@ -101,7 +103,6 @@ public class VrUiCursor : NOVRBehaviour
     private static readonly Color CursorHoverColor = new Color32(155, 255, 175, 255);
     private static readonly Color CursorPressedColor = new Color32(255, 224, 92, 255);
     private GameObject? _cursor;
-    private RectTransform? _cursorRectTransform;
     private Canvas? _cursorCanvas;
     private RawImage? _cursorImage;
     private bool _cursorOverInteractive;
@@ -114,8 +115,6 @@ public class VrUiCursor : NOVRBehaviour
     private Mouse? _realMouse;
 
 
-    private int ScreenWidth => Screen.width;
-    private int ScreenHeight => Screen.height;
     // The mod's own VR menus (main menu, mission select, lobby and the rest).
     internal bool NativeMenuVisible => _nativeMenu?.IsVisible == true;
     // The hand whose laser drives the menus; the other hand is free.
@@ -132,14 +131,11 @@ public class VrUiCursor : NOVRBehaviour
     public Vector2 GetScreenPoint()
     {
         var camera = UiCamera;
-        if (_cursor != null && camera != null)
-        {
-            Vector3 viewportPoint = camera.WorldToViewportPoint(CursorPosition, Camera.MonoOrStereoscopicEye.Mono);
-            float screenX = Mathf.Clamp(viewportPoint.x * Screen.width, 0f, Screen.width);
-            float screenY = Mathf.Clamp(viewportPoint.y * Screen.height, 0f, Screen.height);
-            return new Vector2(screenX, screenY);
-        }
-        return Vector2.zero;
+        if (_cursor == null || camera == null)
+            return Vector2.zero;
+        return IsControllerPointer
+            ? (Vector2)camera.WorldToScreenPoint(CursorPosition, Camera.MonoOrStereoscopicEye.Mono)
+            : _mouseScreenPoint;
     }
 
     public void SetProjectionReferenceRotation(Quaternion referenceRotation)
@@ -174,7 +170,7 @@ public class VrUiCursor : NOVRBehaviour
                 _mouseMiddle.Reset();
                 _pointerOwnership.Reset();
                 if (_virtualMouse != null)
-                    InputState.Change(_virtualMouse, new MouseState { position = new Vector2(-10000, -10000) });
+                    InputState.Change(_virtualMouse, new MouseState { position = OffScreen });
             }
             _uiBindings.Release();
         }
@@ -266,7 +262,7 @@ public class VrUiCursor : NOVRBehaviour
             Scroll = _controllerPointer.Scroll;
             // The tracked pointer sends UGUI events at its exact surface hit. Keep the
             // separate mouse pointer off-screen to avoid duplicate hover/click events.
-            InputState.Change(_virtualMouse, new MouseState { position = new Vector2(-10000, -10000) });
+            InputState.Change(_virtualMouse, new MouseState { position = OffScreen });
             UpdateLaser(_controllerPointer.Ray.origin, _controllerPointer.HitPosition, camera);
             ReportPointerState("controller pointer active");
         }
@@ -276,7 +272,13 @@ public class VrUiCursor : NOVRBehaviour
             if (_laser != null)
                 _laser.enabled = false;
             ReportPointerState(controllerAvailable ? "mouse pointer active" : "mouse pointer active (controller unavailable)");
-            UpdateCursorAngles();
+            if (!UpdateMouseCursor(camera))
+            {
+                // Keep the input lease while looking away. Restoring the
+                // desktop bindings here would let the hidden mouse click.
+                ClearPointerState();
+                return;
+            }
             PrimaryHeld = _mouseClick.Held;
             PrimaryPressed = _mouseClick.Pressed;
             Scroll = _realMouse!.scroll.ReadValue();
@@ -287,7 +289,7 @@ public class VrUiCursor : NOVRBehaviour
                 buttons |= 4;
             InputState.Change(_virtualMouse, new MouseState
             {
-                position = GetScreenPoint(),
+                position = _mouseScreenPoint,
                 delta = _realMouse.delta.ReadValue(),
                 scroll = Scroll,
                 buttons = buttons
@@ -331,6 +333,13 @@ public class VrUiCursor : NOVRBehaviour
         if (cancelController)
             _controllerPointer.Cancel();
         _pointerOwnership.Reset();
+        ClearPointerState();
+        _uiBindings.Release();
+    }
+
+    private void ClearPointerState()
+    {
+        _mouseScreenPoint = OffScreen;
         _mouseClick.Reset();
         _mouseRight.Reset();
         _mouseMiddle.Reset();
@@ -341,8 +350,7 @@ public class VrUiCursor : NOVRBehaviour
         if (_laser != null)
             _laser.enabled = false;
         if (_virtualMouse != null)
-            InputState.Change(_virtualMouse, new MouseState { position = new Vector2(-10000, -10000) });
-        _uiBindings.Release();
+            InputState.Change(_virtualMouse, new MouseState { position = OffScreen });
     }
 
     private void UpdateLaser(Vector3 start, Vector3 end, Camera camera)
@@ -404,41 +412,34 @@ public class VrUiCursor : NOVRBehaviour
         }
     }
 
-    private void UpdateCursorAngles()
+    private bool UpdateMouseCursor(Camera camera)
     {
-        var camera = UiCamera;
-        if (camera == null)
-            return;
-
-        EnsureCursorCanvas(camera);
-
-        if (_cursor == null || _cursorRectTransform == null)
-        {
-            return;
-        }
-
-        if (!_cursor.activeSelf)
-        {
-            _cursor.SetActive(true);
-        }
-
-        var mouse = _realMouse;
-        if (mouse == null)
-            return;
-
-        var mousePos = mouse.position.ReadValue();
-        float cursorPitch = ProjectPitchAngle(mousePos.y);
-        float cursorYaw = ProjectYawAngle(mousePos.x);
-
+        // Desktop dimensions only describe the physical mouse's travel.
+        int width = Screen.width, height = Screen.height;
+        var mousePos = _realMouse!.position.ReadValue();
+        if (width <= 0 || height <= 0 || !FlightControlMath.IsFinite(mousePos.x) || !FlightControlMath.IsFinite(mousePos.y))
+            return false;
+        float cursorPitch = Mathf.Lerp(-MaxPitchDegrees, MaxPitchDegrees, mousePos.y / height);
+        float cursorYaw = Mathf.Lerp(-MaxYawDegrees, MaxYawDegrees, mousePos.x / width);
         Vector3 localDirection = Quaternion.Euler(-cursorPitch, cursorYaw, 0f) * Vector3.forward;
-        Quaternion referenceRotation = GetProjectionReferenceRotation();
-        Vector3 worldDirection = referenceRotation * localDirection;
-        Vector3 viewportSpace = camera.WorldToViewportPoint(camera.transform.position + worldDirection * DefaultProjectionDistance, Camera.MonoOrStereoscopicEye.Mono);
-        Vector2 inScreenSpace = new Vector2(viewportSpace.x * Screen.width, viewportSpace.y * Screen.height);
-        float cursorDistance = GetDistanceUnderCursor(inScreenSpace, new Ray(camera.transform.position, worldDirection), camera);
-        Vector3 pos = camera.transform.position + worldDirection * cursorDistance;
-        _cursor.transform.position = pos;
-        _cursor.transform.rotation = Quaternion.LookRotation(worldDirection, camera.transform.up);
+        Vector3 worldDirection = GetProjectionReferenceRotation() * localDirection;
+
+        // GraphicRaycaster consumes pixels of the XR event camera, whose
+        // viewport can be larger than the entire desktop mirror. Use this
+        // exact point for the depth probe, virtual mouse and tactical map.
+        var projected = camera.WorldToScreenPoint(camera.transform.position + worldDirection * DefaultProjectionDistance,
+            Camera.MonoOrStereoscopicEye.Mono);
+        if (projected.z <= 0f || !FlightControlMath.IsFinite(projected.z) ||
+            !FlightControlMath.IsFinite(projected.x) || !FlightControlMath.IsFinite(projected.y))
+            return false;
+        _mouseScreenPoint = (Vector2)projected;
+        var ray = camera.ScreenPointToRay(projected, Camera.MonoOrStereoscopicEye.Mono);
+        float distance = GetDistanceUnderCursor(_mouseScreenPoint, ray, camera);
+        _cursor!.transform.position = ray.GetPoint(distance);
+        _cursor.transform.rotation = Quaternion.LookRotation(ray.direction, camera.transform.up);
+        if (!_cursor.activeSelf)
+            _cursor.SetActive(true);
+        return true;
     }
 
     private Quaternion GetProjectionReferenceRotation()
@@ -474,8 +475,7 @@ public class VrUiCursor : NOVRBehaviour
         _cursorCanvas.sortingOrder = short.MaxValue;
         _cursorCanvas.pixelPerfect = true;
 
-        _cursorRectTransform = _cursor.GetComponent<RectTransform>();
-        _cursorRectTransform.sizeDelta = new Vector2(CursorTextureSize, CursorTextureSize);
+        _cursor.GetComponent<RectTransform>().sizeDelta = new Vector2(CursorTextureSize, CursorTextureSize);
         _cursorImage = _cursor.AddComponent<RawImage>();
         _cursorImage.raycastTarget = false;
         _cursorImage.texture = _texture;
@@ -615,20 +615,6 @@ public class VrUiCursor : NOVRBehaviour
     }
 
 
-    private float ProjectPitchAngle(float y)
-    {
-        int height = ScreenHeight;
-        if (height <= 0)
-            throw new System.InvalidOperationException($"[{nameof(VrUiCursor)}] Screen height is invalid ({height}).");
-        return Mathf.Lerp(-MaxPitchDegrees, MaxPitchDegrees, y / height);
-    }
-    private float ProjectYawAngle(float x)
-    {
-        int width = ScreenWidth;
-        if (width <= 0)
-            throw new System.InvalidOperationException($"[{nameof(VrUiCursor)}] Screen width is invalid ({width}).");
-        return Mathf.Lerp(-MaxYawDegrees, MaxYawDegrees, x / width);
-    }
     private static bool IsRealCursorVisible()
     {
         if (!Cursor.visible || Cursor.lockState == CursorLockMode.Locked)

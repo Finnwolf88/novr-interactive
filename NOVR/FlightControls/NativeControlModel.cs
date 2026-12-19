@@ -17,6 +17,7 @@ internal sealed class NativeControlModel : IDisposable
     private readonly Transform _root;
     private readonly List<(Renderer renderer, bool hidden)> _originals = new();
     private readonly List<MeshRenderer> _copies = new();
+    internal IReadOnlyList<Renderer> Renderers => _copies;
     private ControlHoverOutline? _outline;
     private bool _visible;
     private NativeHandleFade? _fade;
@@ -119,7 +120,10 @@ internal sealed class NativeControlModel : IDisposable
             }
             if (stick)
                 model._root.localPosition = Vector3.up * .12f;
-            if (model.UsesFittedPose)
+            // Wireframe handles use one intact mesh. The faded shaft and
+            // inverted hover hull are solid-model effects only.
+            var wireframe = HammerheadView.IsActive(aircraft);
+            if (!wireframe && model.UsesFittedPose)
             {
                 try
                 {
@@ -128,7 +132,8 @@ internal sealed class NativeControlModel : IDisposable
                 catch (Exception e) { Debug.LogWarning("[NOVR] Shaft fade unavailable; opaque native handle retained: " + e.Message); }
             }
             // Only solid copies get an outline; the faded shaft remains transparent.
-            model._outline = ControlHoverOutline.TryCreate(model._root, model._copies);
+            if (!wireframe)
+                model._outline = ControlHoverOutline.TryCreate(model._root, model._copies);
             // Include the ghost shaft and outline meshes as well as the opaque grip. Their
             // positions, winding and tangent handedness must reflect together.
             model._mirror = new MirroredControlGeometry(model._root, model._root.GetComponentsInChildren<MeshFilter>(true));
@@ -262,6 +267,9 @@ internal sealed class NativeControlModel : IDisposable
         _fade?.Dispose();
         _fade = null;
         if (_root != null)
+        {
+            _root.gameObject.SetActive(false);
             Object.Destroy(_root.gameObject);
+        }
     }
 }

@@ -34,6 +34,7 @@ internal sealed class RiggedGlove : IDisposable
     private readonly Quaternion[] _collective, _collectiveThumb, _collectiveTrigger;
     private readonly HandArticulation _hand = new();
     private readonly Mesh _mesh;
+    private readonly CockpitWireframe? _wireframe;
     private bool _disposed;
     private readonly bool _left;
     private float _thumbContact, _indexContact, _triggerPressure;
@@ -83,7 +84,7 @@ internal sealed class RiggedGlove : IDisposable
         return Assets[index] = a;
     }
 
-    internal RiggedGlove(bool left, Transform parent, Material material, Rect patch)
+    internal RiggedGlove(bool left, Transform parent, Material? material, Rect patch, bool wireframe = false)
     {
         _left = left;
         var asset = Load(left);
@@ -153,7 +154,7 @@ internal sealed class RiggedGlove : IDisposable
             _pinchMidpoint = (Tip(GloveBones.ThumbTip, _cornerPinch) + Tip(GloveBones.IndexTip, _cornerPinch)) * .5f;
             var vertices = new Vector3[asset.vertices.Length / 3];
             var weights = new BoneWeight[vertices.Length];
-            var uv = new Vector2[vertices.Length];
+            var uv = wireframe ? null : new Vector2[vertices.Length];
             for (var i = 0; i < vertices.Length; i++)
             {
                 vertices[i] = V(asset.vertices, i * 3);
@@ -169,31 +170,41 @@ internal sealed class RiggedGlove : IDisposable
                     weight2 = asset.weights[j + 2],
                     weight3 = asset.weights[j + 3]
                 };
-                uv[i] = new Vector2(asset.uv[i * 2], asset.uv[i * 2 + 1]);
+                if (uv != null)
+                    uv[i] = new Vector2(asset.uv[i * 2], asset.uv[i * 2 + 1]);
             }
 
             // Retain ownership before any upload can throw. Object-initializer
             // assignments would leave a failed mesh outside this owner's cleanup.
             _mesh = new Mesh();
-            _mesh.name = "Valve slim glove / pilot material";
+            _mesh.name = wireframe ? "NOVR glove wireframe source" : "Valve slim glove / pilot material";
             _mesh.vertices = vertices;
-            _mesh.uv = uv;
             _mesh.boneWeights = weights;
             _mesh.bindposes = bind;
             _mesh.triangles = asset.triangles;
-            _mesh.RecalculateNormals();
-            SmoothSkinSeams(vertices, weights);
-            _mesh.RecalculateTangents();
+            if (uv != null)
+            {
+                _mesh.uv = uv;
+                _mesh.RecalculateNormals();
+                SmoothSkinSeams(vertices, weights);
+                _mesh.RecalculateTangents();
+            }
             _mesh.RecalculateBounds();
             Renderer = Root.gameObject.AddComponent<SkinnedMeshRenderer>();
             Renderer.sharedMesh = _mesh;
             Renderer.bones = _bones;
             Renderer.rootBone = _bones[GloveBones.Wrist];
-            Renderer.sharedMaterial = material;
             Renderer.localBounds = new Bounds(new Vector3(0, 0, .06f), Vector3.one * .45f);
             Renderer.shadowCastingMode = ShadowCastingMode.Off;
-            Renderer.receiveShadows = true;
+            Renderer.receiveShadows = !wireframe;
             Renderer.updateWhenOffscreen = false;
+            // Reuse the animated skeleton. Only the line geometry is drawn,
+            // including when fingers change grip, press a trigger or pinch.
+            if (wireframe)
+                _wireframe = CockpitWireframe.TryCreate(Renderer)
+                    ?? throw new InvalidOperationException("Could not create the Hammerhead glove wireframe.");
+            else
+                Renderer.sharedMaterial = material ?? throw new ArgumentNullException(nameof(material));
             LayerHelper.SetLayerRecursive(Root, LayerHelper.Layers.Cockpit);
         }
         catch
@@ -262,6 +273,7 @@ internal sealed class RiggedGlove : IDisposable
             return;
         }
 
+        _wireframe?.Refresh();
         var settings = ModConfiguration.Instance.MotionControls;
         var offset = settings.FreeHandOffset(_left);
         var angles = settings.FreeHandAngles(_left);
@@ -496,6 +508,9 @@ internal sealed class RiggedGlove : IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        if (Root != null)
+            Root.gameObject.SetActive(false);
+        _wireframe?.Dispose();
         if (Root != null)
             Object.Destroy(Root.gameObject);
         if (_mesh != null)

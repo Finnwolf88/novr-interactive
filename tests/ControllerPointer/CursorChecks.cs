@@ -23,6 +23,73 @@ internal static class CursorChecks
 
         {
             var s = new CursorScene();
+            var camera = s.Scene.Camera;
+            // 1920x1080 desktop, 2504x2504 HUD camera in the 0.35 loadout screen.
+            camera.pixelRect = new(0, 0, 2504, 2504);
+            camera.ProjectionCenter = new(1252, 1252);
+            var events = EventSystem.current!;
+            events.MouseSurface = s.Scene.Slider.gameObject;
+            s.Frame();
+            Check(s.Cursor.IsControllerPointer && Vector2.Distance(s.Cursor.GetScreenPoint(), camera.ProjectionCenter) < .001f,
+                "The map sees the controller hit in the same XR camera coordinates as the mouse");
+            s.MouseDown();
+            s.Frame();
+            Check(s.VirtualMouse.State.position == camera.ProjectionCenter && s.VirtualMouse.State.buttons == 1,
+                "Centered desktop mouse clicks the center of the XR camera");
+            Check(events.LastRaycast == s.VirtualMouse.State.position && s.Cursor.GetScreenPoint() == events.LastRaycast,
+                "Hover, map and click all use the same camera pixels");
+
+            // Move the view and the panel during a drag. Valid camera pixels
+            // can be outside the desktop, even with a nonzero viewport origin.
+            camera.pixelRect = new(32, 64, 2504, 2504);
+            camera.ProjectionCenter = new(1284, 1316);
+            camera.transform.position = new(.15f, -.2f, -.5f);
+            camera.transform.rotation = Quaternion.Euler(-6, 12, 0);
+            s.Cursor.SetProjectionReferenceRotation(camera.transform.rotation);
+            var surface = events.MouseSurface.transform;
+            surface.rotation = Quaternion.Euler(10, -8, 0);
+            s.Mouse.position.Value = new(Screen.width * .8f, Screen.height * .65f);
+            s.Frame();
+            var marker = camera.WorldToScreenPoint(s.Cursor.CursorPosition, Camera.MonoOrStereoscopicEye.Mono);
+            Check(marker.x > Screen.width && marker.y > Screen.height && camera.pixelRect.Contains(marker),
+                "The off-center test point is visible in the headset beyond the desktop bounds");
+            Check(Vector2.Distance((Vector2)marker, s.VirtualMouse.State.position) < .001f &&
+                  events.LastRaycast == s.VirtualMouse.State.position && s.Cursor.GetScreenPoint() == events.LastRaycast,
+                "The cursor stays aligned with hover, map and drag after moving the camera");
+            Check(Math.Abs(Vector3.Dot(s.Cursor.CursorPosition - surface.position, surface.forward)) < .0001f,
+                "The marker sits on the tilted panel in both eyes");
+        }
+
+        {
+            var s = new CursorScene();
+            s.Scene.Right.Valid = false;
+            s.Cursor.SetProjectionReferenceRotation(Quaternion.Euler(0, 180, 0));
+            s.MouseDown();
+            s.Frame();
+            Check(!s.Cursor.IsActive && s.VirtualMouse.State.position.x < 0 && s.VirtualMouse.State.buttons == 0 &&
+                  s.Lease.Module != null, "A point behind the camera cannot click a mirrored UI target");
+            s.Cursor.ClearProjectionReferenceRotation();
+            s.Frame();
+            Check(s.Cursor.IsActive && !s.Cursor.PrimaryHeld && s.VirtualMouse.State.buttons == 0,
+                "Returning to the menu with the mouse held cannot replay the hidden press");
+            s.MouseUp();
+            int width = Screen.width;
+            try
+            {
+                Screen.width = 0;
+                s.Frame();
+                Check(!s.Cursor.IsActive && s.VirtualMouse.State.position.x < 0,
+                    "A minimized desktop mirror cannot produce an invalid pointer position");
+            }
+            finally { Screen.width = width; }
+            s.MouseDown();
+            s.Frame();
+            Check(s.Cursor.IsActive && s.VirtualMouse.State.buttons == 1,
+                "A fresh mouse click still works on return");
+        }
+
+        {
+            var s = new CursorScene();
             OpenXRUtility.IsSessionFocused = false;
             s.Frame();
             Check(!s.Cursor.IsControllerPointer && s.Cursor.IsActive, "Desktop fallback before XR focus");

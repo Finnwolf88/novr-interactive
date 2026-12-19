@@ -21,8 +21,7 @@ internal sealed class VrDamageOverlay : MonoBehaviour
 
     private void BeforeCamera(ScriptableRenderContext context, Camera camera)
     {
-        // URP has populated the active eye's base-camera matrices by this point.
-        // Refresh again here so head motion after LateUpdate cannot expose an edge.
+        // Recheck the HUD pose and native flash after the late tracking update.
         if (camera == APIBus.CockpitHudCamera)
             Refresh();
     }
@@ -53,11 +52,10 @@ internal sealed class VrDamageOverlay : MonoBehaviour
             Hide();
             return;
         }
-        // URP copies base-camera XR matrices onto overlay cameras. Derive the
-        // head-local envelope from the actual game camera, then place it in the
-        // HUD camera's separate tracking space; their world origins differ.
+        // This canvas lives in the HUD camera's tracking space. The aircraft
+        // camera can be spinning about a distant pivot in a separate space.
         var depth = Mathf.Max(1f, camera.nearClipPlane + .02f);
-        if (!StereoOverlayGeometry.TryFit(main, depth, out var center, out var size))
+        if (!StereoOverlayGeometry.TryFit(camera, depth, out var center, out var size))
         {
             Hide();
             return;

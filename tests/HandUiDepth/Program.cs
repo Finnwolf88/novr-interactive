@@ -291,6 +291,7 @@ using (var f = new Fixture())
         (() => CockpitHudWidgets.Instance!.Available = false, () => CockpitHudWidgets.Instance!.Available = true, "the widgets are not up"),
         (() => CockpitHudWidgets.Instance!.HasVisibleWidgets = false, () => CockpitHudWidgets.Instance!.HasVisibleWidgets = true, "all widgets are hidden"),
         (() => UnityEngine.XR.XRSettings.enabled = false, () => UnityEngine.XR.XRSettings.enabled = true, "VR is off"),
+        (() => controls.gameObject.layer = LayerHelper.GetVrUiLayer(), () => controls.gameObject.layer = 3, "Hammerhead wires already draw in the UI pass"),
         (() => MotionControlVisuals.ActiveRoot = null, () => MotionControlVisuals.ActiveRoot = controls, "the controls are hidden"),
     })
     {
@@ -326,6 +327,7 @@ using (var f = new Fixture())
     Shader.MissingProperties.Clear();
     MotionControlVisuals.ActiveRoot = null;
 }
+HammerheadChecks.Run(Check);
 WarmupChecks.Run(Check);
 Console.WriteLine($"{count} source-linked hand/UI and control/UI depth checks passed; GPU rendering requires in-headset confirmation.");
 

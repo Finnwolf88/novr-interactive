@@ -3,6 +3,7 @@ using NOVR;
 using NOVR.MotionControls;
 using NOVR.VrUi.SpecialBehavior;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.UI;
 using UnityEngine.XR;
@@ -28,6 +29,7 @@ Camera NewCamera(float cant = 0, Vector3? translation = null, Quaternion? rotati
         var side = i == 0 ? -1 : 1;
         camera.View[i] = (camera.transform.localToWorldMatrix * Matrix4x4.TRS(new(side * .032f, 0, 0),
             Quaternion.Euler(0, side * cant, 0), new(1, 1, -1))).inverse;
+        camera.CachedView[i] = camera.View[i];
     }
     return camera;
 }
@@ -51,8 +53,8 @@ static Image Copy() => Object.Created.OfType<Image>().Last(image => !image.Dead 
 var camera = NewCamera();
 Check(StereoOverlayGeometry.TryFit(camera, .15f, out var center, out var size), "Valid stereo projections produce overlay coverage.");
 Check(Near(center.x, 0) && Near(center.y, .0075f), "Asymmetric vertical lenses retain their actual center offset.");
-Check(Near(size.x, .424f * 1.04f) && Near(size.y, .315f * 1.04f),
-    "Coverage contains both eyes including their 64 mm separation, with four percent overscan.");
+Check(Near(size.x, .424f * 1.08f) && Near(size.y, .315f * 1.08f),
+    "Coverage contains both eyes including their 64 mm separation, with eight percent overscan.");
 var canted = NewCamera(8);
 Check(StereoOverlayGeometry.TryFit(canted, .15f, out var cantedCenter, out var cantedSize) && cantedSize.x > size.x,
     "Canted eye views widen the union instead of using the mono field of view.");
@@ -60,9 +62,20 @@ var moved = NewCamera(0, new(2, -3, 4), Quaternion.Euler(12, 45, -8));
 Check(StereoOverlayGeometry.TryFit(moved, .15f, out var movedCenter, out var movedSize) &&
     Near(movedCenter.x, center.x) && Near(movedCenter.y, center.y) && Near(movedSize.x, size.x) && Near(movedSize.y, size.y),
     "World movement/rotation cancels out; the coverage stays headset-local.");
-camera.stereoEnabled = false;
-Check(!StereoOverlayGeometry.TryFit(camera, .15f, out _, out _), "A mono camera does not claim stereo coverage.");
-camera.stereoEnabled = true;
+var display = XRSystem.Active;
+display.Passes = 1;
+Check(!StereoOverlayGeometry.TryFit(camera, .15f, out _, out _), "A mono layout does not claim stereo coverage.");
+display.Views = 2;
+Check(StereoOverlayGeometry.TryFit(camera, .15f, out var singleCenter, out var singleSize) &&
+    singleCenter == center && singleSize == size, "Single-pass and multipass fit identical lenses.");
+display.FailingEye = 1;
+Check(!StereoOverlayGeometry.TryFit(camera, .15f, out _, out _), "A display that stops between eye reads does not break camera submission.");
+display.FailingEye = -1;
+display.Passes = 2;
+display.Views = 1;
+display.running = false;
+Check(!StereoOverlayGeometry.TryFit(camera, .15f, out _, out _), "A stopped XR display never retains the last visible flash.");
+display.running = true;
 Check(!StereoOverlayGeometry.TryFit(camera, 0, out _, out _) && !StereoOverlayGeometry.TryFit(camera, float.NaN, out _, out _),
     "Non-forward or invalid placements fail open.");
 camera.Projection[1] = default;
@@ -146,9 +159,33 @@ try
     APIBus.CockpitHudCamera = camera;
     Invoke(runtime, "LateUpdate");
     Check(Near(rect.sizeDelta.x, fullViewSize.x) && Near(rect.sizeDelta.y, fullViewSize.y),
-        "Coverage uses the tracked base camera and transfers only head-local bounds into the HUD space.");
+        "XR render parameters cover the HUD space even when its overlay camera's cached stereo flag is unavailable.");
     Check(copy.transform.parent == camera.transform && canvas.worldCamera == camera && lease.Hidden,
         "Replacing the HUD camera rebinds the existing effect in the new tracking space.");
+    // The aircraft can rotate rapidly while a previous matrix survives in
+    // each camera's cache until URP reaches the corresponding eye pass.
+    var headCenter = rect.localPosition;
+    var headSize = rect.sizeDelta;
+    for (int i = 0; i < 20; i++)
+    {
+        var spin = NewCamera(0, new(9000, 345, -8000), Quaternion.Euler(i * 23, i * 57, i * 17));
+        APIBus.MainCamera = spin;
+        spin.CachedView[1] = default;
+        camera.CachedView[0] = spin.View[0];
+        camera.CachedView[1] = default;
+        Invoke(runtime, "LateUpdate");
+        Check(display.LastCamera == camera && lease.Hidden && copy.gameObject.activeSelf &&
+            rect.localPosition == headCenter && rect.sizeDelta == headSize,
+            "The flash remains centered when the airframe spins between cached camera views.");
+        RenderPipelineManager.Render(camera);
+        Check(lease.Hidden && rect.localPosition == headCenter && rect.sizeDelta == headSize,
+            "A per-eye camera callback never restores the flat original during high angular motion.");
+    }
+    APIBus.MainCamera.stereoEnabled = false;
+    Invoke(runtime, "LateUpdate");
+    Check(!lease.Hidden && !copy.gameObject.activeSelf, "The base camera leaving stereo restores the native flash.");
+    APIBus.MainCamera.stereoEnabled = true;
+    Invoke(runtime, "LateUpdate");
     Object.Destroy(camera.gameObject);
     camera = NewCamera();
     APIBus.CockpitHudCamera = camera;

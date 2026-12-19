@@ -1,4 +1,4 @@
-# NOVR Interactive 0.5.0.10 · 0.35 preview
+# NOVR Interactive 0.5.0.11 · Nuclear Option 0.35
 
 An experimental OpenXR VR mod for [Nuclear Option](https://store.steampowered.com/app/2168680/Nuclear_Option/) featuring virtual HOTAS flight controls, articulated pilot hands, native VR menus, customizable cockpit and wrist HUD widgets, and configurable Steam Frame / Quest Touch controller bindings.
 
@@ -12,11 +12,19 @@ An experimental OpenXR VR mod for [Nuclear Option](https://store.steampowered.co
 
 ---
 
-## Preview scope
+## Compatibility
 
-This preview targets Nuclear Option **0.35** (Steam build 27462665). The Windows x64 build uses OpenXR and defaults to D3D11 under Proton. Vulkan is experimental on Proton. A separate [native Linux preview](docs/LINUX_PREVIEW.md) uses Vulkan and LinuxXR. Native SteamVR startup and controller rendering reached the menu on Steam Frame. Both Vulkan paths also passed simulated stereo checks. Flight timing, multiplayer and in-headset alignment need validation.
+This release targets Nuclear Option **0.35** (Steam build 27462665). The Windows x64 build uses OpenXR and defaults to D3D11 under Proton. Vulkan is experimental on Proton. A separate [native Linux preview](docs/LINUX_PREVIEW.md) uses Vulkan and LinuxXR. Native SteamVR startup and controller rendering reached the menu on Steam Frame. Both Vulkan paths also passed simulated stereo checks. Flight timing, multiplayer and in-headset alignment need validation.
 
 The default VR HUD uses the game's LegacyCanvas and restores the previous choice on exit. To try the 0.35 physical HUD, select Physical 3D in the game and launch with `NOVR_PHYSICAL_HUD=1`. Verify both eyes on the ground first. Removing the launch option restores the default behavior.
+
+### Changes in 0.5.0.11
+
+- On ground starts the VR pitch ladder, heading tape and individual instruments come online with the aircraft’s startup sequence. Air starts and aircraft without a startup sequence keep immediate HUD access.
+- The loadout dropdown accepts a trigger click that drifts within the same weapon row. Dragging to another row still scrolls. Mouse aiming and clicks now use the VR UI camera’s pixel coordinates.
+- Turning your head moves the aircraft’s visor instruments into view using the game’s docking angles. The weapons and countermeasures readouts also follow your head when the aircraft has no physical HUD definitions. The optional weapons panel keeps its saved position.
+- On the Hammerhead only, the gloves, stick and throttle appear as open wireframes in the game’s HUD primary color. They stay visible over the hull. The drone camera vignette and optional sleeves are hidden.
+- The damage effect follows the current stereo view through rapid rotation. The empty kill-feed background and map-sized missile alert background are hidden. Chat, HQ messages and individual threat rows keep their own contrast.
 
 ### Changes in 0.5.0.10
 
@@ -83,7 +91,7 @@ The default VR HUD uses the game's LegacyCanvas and restores the previous choice
 - The moving menu filters small tracking movements and stays put during a drag. An empty kill feed sleeps until a new message arrives.
 - New panel layouts use an average of settled tracking samples. Existing saved slots retain their positions. Try a fresh slot to see the new defaults.
 
-### Flight controls in this preview
+### Flight controls
 
 - Grab the stick in a comfortable neutral position. A wrist tilt of **15°** each way gives full pitch or roll by default. The visible grip follows combined hand movement and tilt up to the stop, including diagonals. The default 6% center deadzone and response curve apply only to the aircraft command. Adjust **View → Controls → Stick → Stick sensitivity** from 5° to 60°. Larger angles above about 22° also increase the hand travel needed for full input.
 - On first load, older profiles with longer throws start at 15°. Existing shorter throws are retained. The new settings are **Wrist Tilt Limit** and **Wrist Tilt Deadzone**. The old keys and independent yaw choices are preserved.
@@ -101,14 +109,17 @@ The default VR HUD uses the game's LegacyCanvas and restores the previous choice
 - **Quick view.** Recenter, edit the layout, change instrument brightness or switch gloves, sleeves and motion controls directly on the first screen. The left column switches sections. Tabs switch related pages without adding Back steps.
 - Head clearance, image filters, HUD placement and per-aircraft layouts remain available. The C-75 uses the pilot-side stick and leaves the other seat's control in place.
 
-## Trying the preview
+## Install or update
 
 Close Nuclear Option and back up the game folder and settings. To keep the Steam installation vanilla, use a separate copy of the 0.35 Windows x64 game. On first launch NOVR may install its OpenXR files and restart the game once.
 
-- **Fresh install** — Download `NOVR-Windows-x64-0.5.0.10.zip` from the experimental release. Extract it, read `START HERE.txt` and copy the contents of `Clean install` beside `NuclearOption.exe`. This bundle includes BepInEx 5 x64. Continue with step 2.
-- **Existing BepInEx 5 x64 installation** — Use `NOVR-Interactive-0.5.0.10.zip` and follow all steps below. Choose only one download.
+Choose one method from the [v0.5.0.11 release](https://github.com/SilentHeron/novr-interactive/releases/tag/v0.5.0.11).
 
-1. Move earlier NOVR plugin and patcher folders outside the game directory. Keep `BepInEx/config`. Copy the mod-only ZIP's `plugins` and `patchers` folders into its `BepInEx` folder. Confirm `BepInEx/plugins/NOVR/NOVR.dll` and `BepInEx/patchers/NOVR/NOVR.Patcher.dll` exist. The mod-only ZIP requires an existing BepInEx loader.
+- **Windows x64** — Run `NOVR.Installer-Win.exe` and select the game folder that contains `NuclearOption.exe`.
+- **Linux with Proton** — Run `chmod +x NOVR.Installer-Linux` and then `./NOVR.Installer-Linux`. Select the Windows game installation. The [native Linux preview](docs/LINUX_PREVIEW.md) has separate setup instructions.
+- **Manual installation with BepInEx 5 x64** — Download `NOVR-Interactive-0.5.0.11.zip` and verify it against `NOVR-Interactive-0.5.0.11.zip.sha256`. Move earlier NOVR plugin and patcher folders outside the game directory. Keep `BepInEx/config`. Copy the ZIP’s `plugins` and `patchers` folders into the game’s `BepInEx` folder.
+
+1. Confirm that `BepInEx/plugins/NOVR/NOVR.dll` and `BepInEx/patchers/NOVR/NOVR.Patcher.dll` exist after installation.
 2. Start the PC OpenXR runtime with the headset connected. Launch the test copy using `-force-d3d11`. For Windows BepInEx under Proton use `WINEDLLOVERRIDES="winhttp=n,b"` in the test process environment. Keep the default game launch options unchanged.
 3. Check the BepInEx log for failed patches, then try a parked FS-20 in single player. Verify instrument startup when advancing the throttle, a comfortable full stick sweep, gaze selection, map transitions and recentering. Check the aiming cue in both eyes before relying on it.
 4. Use `-novr-flat` for a diagnostic desktop session. To restore a fully unmodified game, discard the test copy or restore its pre-install backup. Disabling VR alone leaves loader files installed.

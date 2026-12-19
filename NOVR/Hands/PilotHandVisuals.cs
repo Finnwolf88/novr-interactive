@@ -12,6 +12,7 @@ internal sealed class PilotHandVisuals : MonoBehaviour
 {
     private static PilotHandVisuals? _instance;
     private Aircraft? _aircraft;
+    private bool _wireframe;
     private Transform? _root;
     private PilotSleeves? _sleeves;
     private SkinnedMeshRenderer? _sleeveSource;
@@ -28,8 +29,15 @@ internal sealed class PilotHandVisuals : MonoBehaviour
     private PilotHandMaterials? _materials;
     private float _nextRetry;
     private int _attempts;
-    internal static bool Visible(bool left) => _instance?._gloves[left ? 0 : 1]?.Root.gameObject.activeInHierarchy == true;
-    internal static SkinnedMeshRenderer? GetRenderer(int index) => _instance == null ? null : index switch
+    internal static bool Visible(bool left)
+    {
+        var root = _instance?._gloves[left ? 0 : 1]?.Root;
+        return root != null && root.gameObject.activeInHierarchy;
+    }
+
+    // Hammerhead lines already render in HUD space. Never let an opaque
+    // depth proxy cut a glove-shaped hole in panels behind those lines.
+    internal static SkinnedMeshRenderer? GetRenderer(int index) => _instance == null || _instance._wireframe ? null : index switch
     {
         0 or 1 => _instance._gloves[index]?.Renderer,
         2 or 3 => _instance._sleeves?.Renderer(index - 2),
@@ -41,7 +49,8 @@ internal sealed class PilotHandVisuals : MonoBehaviour
     internal static Vector3 TouchPoint(bool left, ControllerSample sample, Transform tracking, bool fingertip = false) =>
         tracking.TransformPoint(TrackingTouchPoint(left, sample, fingertip));
 
-    internal static Quaternion HandRotation(bool left, ControllerSample sample, Transform tracking) => _instance?._gloves[left ? 0 : 1]?.Root.rotation ?? tracking.rotation * sample.Rotation;
+    internal static Quaternion HandRotation(bool left, ControllerSample sample, Transform tracking) =>
+        tracking.rotation * (_instance?._gloves[left ? 0 : 1]?.Root.localRotation ?? sample.Rotation);
     internal static Quaternion FreeHandRotation(bool left, ControllerSample sample, Transform tracking) => tracking.rotation * FreeHandPose.Rotation(sample, ModConfiguration.Instance.MotionControls.FreeHandAngles(left));
     private void Awake() => _instance = this;
     private void LateUpdate()
@@ -52,20 +61,25 @@ internal sealed class PilotHandVisuals : MonoBehaviour
             return;
         }
 
-        if (_aircraft != aircraft)
+        var wireframe = HammerheadView.IsActive(aircraft);
+        if (_aircraft != aircraft || _wireframe != wireframe)
         {
             Release();
             _aircraft = aircraft;
+            _wireframe = wireframe;
             _attempts = 0;
             _nextRetry = 0;
         }
 
-        GameManager.GetLocalFaction(out var faction);
-        if (_materials != null && !_materials.Matches(faction))
+        if (_materials != null)
         {
-            ReleaseVisuals();
-            _attempts = 0;
-            _nextRetry = 0;
+            GameManager.GetLocalFaction(out var faction);
+            if (!_materials.Matches(faction))
+            {
+                ReleaseVisuals();
+                _attempts = 0;
+                _nextRetry = 0;
+            }
         }
 
         var settings = ModConfiguration.Instance.MotionControls;
@@ -84,15 +98,26 @@ internal sealed class PilotHandVisuals : MonoBehaviour
             return;
         }
 
+        var gameRoot = camera!.transform.parent!;
+        var tracking = HammerheadView.TrackingRoot(aircraft, gameRoot);
         if (_root == null)
         {
+            // A rebuilt HUD camera can take the old hand hierarchy with it.
+            if (_gloves[0] != null)
+            {
+                ReleaseVisuals();
+                _attempts = 0;
+                _nextRetry = 0;
+            }
             if (_attempts >= 3 || Time.unscaledTime < _nextRetry)
                 return;
             _attempts++;
             _nextRetry = Time.unscaledTime + 2;
             try
             {
-                Create(aircraft, camera!.transform.parent!);
+                Create(aircraft, tracking);
+                if (_wireframe && tracking != gameRoot)
+                    LayerHelper.SetLayerRecursive(_root!, LayerHelper.GetVrUiLayer());
             }
             catch (Exception e)
             {
@@ -103,9 +128,11 @@ internal sealed class PilotHandVisuals : MonoBehaviour
         }
         else
             _materials?.Tick(); // Defer texture read/filter/upload beyond the hand-creation frame.
-        if (_root!.parent != camera!.transform.parent)
+        if (_root!.parent != tracking)
         {
-            _root.SetParent(camera.transform.parent, false);
+            _root.SetParent(tracking, false);
+            if (_wireframe)
+                LayerHelper.SetLayerRecursive(_root, tracking == gameRoot ? LayerHelper.Layers.Cockpit : LayerHelper.GetVrUiLayer());
             ResetHandStabilizers();
         }
 
@@ -116,7 +143,7 @@ internal sealed class PilotHandVisuals : MonoBehaviour
         ResetStabilizationAfterRecenter();
 
         var controls = MotionFlightController.Instance;
-        var armsEnabled = settings.PilotArms.Value;
+        var armsEnabled = !_wireframe && settings.PilotArms.Value;
         if (armsEnabled && !_triedSleeves && _sleeveSource != null)
             CreateSleeves(_sleeveSource);
         if (armsEnabled && _sleeves != null)
@@ -191,6 +218,15 @@ internal sealed class PilotHandVisuals : MonoBehaviour
     {
         _root = new GameObject("NOVR Pilot Hands").transform;
         _root.SetParent(tracking, false);
+        if (_wireframe)
+        {
+            // A remote view has no pilot body. Skip the pilot mesh readback,
+            // cloth textures, faction tinting and sleeves for this aircraft.
+            for (var side = 0; side < 2; side++)
+                _gloves[side] = new RiggedGlove(side == 0, _root, null, default, wireframe: true);
+            Debug.Log("[NOVR] Hammerhead wireframe gloves ready.");
+            return;
+        }
         // Pick the pilot nearest this cockpit seat, including multi-seat mod aircraft.
         var candidates = (aircraft.pilots ?? Array.Empty<Pilot>())
             .Where(p => p != null)
@@ -369,6 +405,7 @@ internal sealed class PilotHandVisuals : MonoBehaviour
     {
         ReleaseVisuals();
         _aircraft = null;
+        _wireframe = false;
     }
 
     private void OnDisable()

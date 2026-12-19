@@ -159,8 +159,11 @@ namespace UnityEngine
         internal bool isActiveAndEnabled = true, stereoEnabled = true;
         internal float nearClipPlane = .01f;
         internal readonly Matrix4x4[] Projection = new Matrix4x4[2], View = new Matrix4x4[2];
+        // URP's Camera cache may hold matrices from two different frames. The
+        // XR display supplies the new pair independently through View/Projection.
+        internal readonly Matrix4x4[] CachedView = new Matrix4x4[2];
         internal Matrix4x4 GetStereoProjectionMatrix(StereoscopicEye eye) => Projection[(int)eye];
-        internal Matrix4x4 GetStereoViewMatrix(StereoscopicEye eye) => View[(int)eye];
+        internal Matrix4x4 GetStereoViewMatrix(StereoscopicEye eye) => CachedView[(int)eye];
     }
     internal enum RenderMode
     {
@@ -229,6 +232,40 @@ namespace UnityEngine.XR
     internal static class XRSettings
     {
         internal static bool enabled = true;
+    }
+    internal sealed class XRDisplaySubsystem
+    {
+        internal bool running = true;
+        internal int Passes = 2, Views = 1;
+        internal int FailingEye = -1;
+        internal Camera? LastCamera;
+        internal int GetRenderPassCount() => Passes;
+        internal void GetRenderPass(int index, out XRRenderPass pass)
+        {
+            if (index < 0 || index >= Passes) throw new IndexOutOfRangeException();
+            pass = new(this, index);
+        }
+        internal readonly record struct XRRenderParameter(Matrix4x4 view, Matrix4x4 projection);
+        internal readonly struct XRRenderPass(XRDisplaySubsystem display, int index)
+        {
+            internal int GetRenderParameterCount() => display.Views;
+            internal void GetRenderParameter(Camera camera, int view, out XRRenderParameter result)
+            {
+                if (view < 0 || view >= display.Views) throw new IndexOutOfRangeException();
+                var eye = index * display.Views + view;
+                if (eye == display.FailingEye) throw new InvalidOperationException();
+                display.LastCamera = camera;
+                result = new(camera.View[eye], camera.Projection[eye]);
+            }
+        }
+    }
+}
+namespace UnityEngine.Experimental.Rendering
+{
+    internal static class XRSystem
+    {
+        internal static readonly XR.XRDisplaySubsystem Active = new();
+        internal static XR.XRDisplaySubsystem? GetActiveDisplay() => Active;
     }
 }
 internal sealed class GameplayUI

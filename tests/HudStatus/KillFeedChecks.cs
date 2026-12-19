@@ -44,6 +44,10 @@ internal static class KillFeedChecks
         var native = Source("First kill");
         var mission = Source("Radio instructions");
         var messages = SceneSingleton<MessageUI>.i = new() { chat = chat, killFeedText = native, messageText = mission };
+        var backing = messages.backgroundImage = new GameObject("Chat background").AddComponent<Image>();
+        mission.transform.SetParent(backing.transform, false);
+        chat.transform.SetParent(backing.transform, false);
+        native.transform.SetParent(backing.transform, false);
         XRSettings.enabled = true;
         GameManager.gameState = GameState.Multiplayer;
         CameraStateManager.cameraMode = CameraMode.orbit;
@@ -82,6 +86,18 @@ internal static class KillFeedChecks
             threats.activeInHierarchy && threats.GetComponent<CanvasGroup>().alpha == .72f,
             "Native warnings, mission messages and chat remain independent without floating alert panels");
         Check(CockpitHudWidgets.Queries.All(id => id == "feed"), "Only the feed slot is requested or marked as populated");
+        Check(!backing.canvasRenderer.cull, "HQ text keeps its native backing alongside a mirrored kill");
+        messages.messageFeed.NoText = true;
+        Tick();
+        Check(backing.canvasRenderer.cull && backing.isActiveAndEnabled && !mission.canvasRenderer.cull && mission.Reads == 0,
+            "When HQ text expires, only the empty native image and original kills are culled");
+        backing.canvasRenderer.cull = false;
+        Canvas.Render();
+        Check(backing.canvasRenderer.cull, "A layout rebuild cannot reveal the empty backing before draw");
+        messages.messageFeed.NoText = false;
+        Tick();
+        Check(!backing.canvasRenderer.cull, "A new HQ message immediately recovers its backing");
+        messages.messageFeed.NoText = true;
         foreach (var context in new[] { "map", "chat", "hidden", "setting" })
         {
             DynamicMap.mapMaximized = context == "map";
@@ -91,6 +107,8 @@ internal static class KillFeedChecks
             Tick();
             Check(!CockpitHudWidgets.HasFeed && copies.All(x => !x.enabled) && native.canvasRenderer.cull &&
                 !mission.canvasRenderer.cull, "No duplicate kills or missing native messages during " + context);
+            Check(backing.canvasRenderer.cull == (context != "chat"),
+                "Only open chat needs the empty HQ backing during " + context);
         }
         ModConfiguration.Instance.CockpitAlerts.Feed.ValueField = true;
         var empty = new StringBuilder();
@@ -109,7 +127,10 @@ internal static class KillFeedChecks
             "A new line wakes the existing canvas and fits a resized slot on its first frame");
         content.sizeDelta = new Vector2(460, 110);
         var replaced = messages.killFeedText = Source("After respawn");
+        var newBacking = messages.backgroundImage = new GameObject("Replacement background").AddComponent<Image>();
         Tick();
+        Check(!backing.canvasRenderer.cull && newBacking.canvasRenderer.cull,
+            "A replacement message background takes over suppression without leaking the previous lease");
         Check(!native.canvasRenderer.cull && replaced.canvasRenderer.cull && copies.All(c => c.gameObject.Destroyed) &&
             root.GetComponentsInChildren<TextMeshProUGUI>(true).First().text == "After respawn", "Swapping the native feed releases old geometry in one update");
         plane.disabled = true;
@@ -148,6 +169,7 @@ internal static class KillFeedChecks
         Tick();
         Check(!root.isActiveAndEnabled && !replaced.canvasRenderer.cull && !CockpitAlerts.InRecovery,
             "Leaving XR restores the game's feed without touching its text or lifecycle");
+        Check(!newBacking.canvasRenderer.cull, "Leaving XR restores the native kill-only background");
         Invoke("OnDisable");
         Invoke("OnDestroy");
         Canvas.Render();

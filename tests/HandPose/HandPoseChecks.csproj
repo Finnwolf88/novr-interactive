@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../NOVR/FlightControls/StickPose.cs" Link="StickPose.cs" />
+    <Compile Include="../../NOVR/FlightControls/CockpitWireGeometry.cs" Link="CockpitWireGeometry.cs" />
     <Compile Include="../../NOVR/Hands/HandArticulation.cs" Link="HandArticulation.cs" />
     <Compile Include="../../NOVR/Hands/RiggedGlove.cs" Link="RiggedGlove.cs" />
     <Compile Include="../../NOVR/Hands/GloveBones.cs" Link="GloveBones.cs" />
