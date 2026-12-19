@@ -29,6 +29,8 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
         internal readonly Image[] Outline = new Image[4];
         internal Text Caption = null!, Placeholder = null!;
         internal bool HasContent;
+        internal (float Opacity, float Background, float Emphasis, bool Content)? FlightStyle;
+        internal (HudWidgetAnchor Anchor, bool Visible)? CaptionState;
     }
     private sealed class Drag
     {
@@ -66,12 +68,12 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
     internal static bool AppearancePointing(bool left) => Editing &&
         (Instance!._appearanceBusy[left ? 0 : 1] ||
          Instance._hands[left ? 0 : 1].Id == null && Instance._hover[left ? 0 : 1] != null);
-    internal static bool TryGetCornerHandPose(bool left, out Vector3 worldPosition, out Quaternion worldRotation)
+    internal static bool TryGetCornerHandPose(bool left, out Vector3 trackingPosition, out Quaternion trackingRotation)
     {
-        worldPosition = default;
-        worldRotation = Quaternion.identity;
+        trackingPosition = default;
+        trackingRotation = Quaternion.identity;
         var self = Instance;
-        if (self == null || !self._editing || !self.Ready() || !self.Space(out _, out _, out var eye))
+        if (self == null || !self._editing || !self.Ready() || !self.Space(out var gameRoot, out _, out var eye))
             return false;
         var drag = self._hands[left ? 0 : 1];
         if (drag.Id == null || drag.Corner < 0 || !drag.Gate.Held || !self._poses.TryGetValue(drag.Id, out var pose))
@@ -82,11 +84,13 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
         var half = Size(drag.Id) * (PixelSize * pose.Scale * .5f);
         var corner = new Vector3((drag.Corner & 1) == 0 ? -half.x : half.x, (drag.Corner & 2) == 0 ? -half.y : half.y, 0);
         var rotation = Quaternion.Euler(pose.Euler);
-        worldPosition = CockpitWidgetSpace.ToWorld(eye.position, eye.rotation, origin + frame * (pose.Position + rotation * corner));
-        worldRotation = eye.rotation * frame * rotation * drag.CornerRotation;
+        var space = new CockpitWidgetSpace(eye.position, eye.rotation, gameRoot.position);
+        var point = origin + frame * (pose.Position + rotation * corner);
+        trackingPosition = gameRoot.InverseTransformVector(space.ToRigVector(point));
+        trackingRotation = Quaternion.Inverse(gameRoot.rotation) * eye.rotation * frame * rotation * drag.CornerRotation;
         return true;
     }
-    internal string SelectedId { get; private set; } = "weapons";
+    internal string SelectedId { get; private set; } = "map";
     internal bool SnapEnabled
     {
         get => _snap.Value; set => _snap.Value = value;
@@ -131,7 +135,7 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
             return false;
         }
     }
-    internal static bool IsVisible(string id) => Owns(id) && Instance!.PlacementReady(id) && Instance.Ready() && Instance._poses[id].Visible &&
+    internal static bool IsVisible(string id) => Owns(id) && Instance!._initialPlacementDone && Instance.Ready() && Instance._poses[id].Visible &&
         (Instance._poses[id].Anchor == HudWidgetAnchor.Cockpit || Instance._widgets[id].RootGroup.alpha > .01f && Instance._widgets[id].Root.gameObject.activeSelf);
     internal static bool TryGetContent(string id, out RectTransform content)
     {
@@ -222,7 +226,7 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
     {
         RefreshContext();
         CancelUntrackedWristEdits();
-        if (!_initialPlacementDone || _pendingAuxiliaryPlacement)
+        if (!_initialPlacementDone)
             InitializeDefaults();
         if (!_placedCurrentContext || _editing || HasWristWidget() || ContextChanged())
             Place();
@@ -240,13 +244,16 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
         ReleaseWristFrames();
     }
 
-    internal void ResetPreview()
+    internal void ResetPreview() => ResetPanels(alsoMoveHandles: true);
+
+    internal void ResetPanels(bool alsoMoveHandles = false)
     {
         if (!_editing || !TryGetSeatedHead(out var head))
             return;
-        _poses = HudWidgetDefaultPlacement.AtHead(head);
-        CockpitLayout.Instance?.BringWithinReach();
         ReleaseHands();
+        _poses = HudWidgetDefaultPlacement.AtHead(head, _key, WristsAvailable());
+        if (alsoMoveHandles)
+            CockpitLayout.Instance?.BringWithinReach();
         Place();
     }
     internal HudWidgetPose GetCockpitPose(string id) => _poses.TryGetValue(id, out var pose) ? pose : HudWidgetProfiles.FactoryDefaults[id];
@@ -300,7 +307,7 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
     {
         if (!_editing || !TryGetSeatedHead(out var head))
             return;
-        var defaults = HudWidgetDefaultPlacement.AtHead(head);
+        var defaults = HudWidgetDefaultPlacement.AtHead(head, _key);
         foreach (var id in HudWidgetProfiles.Ids)
         {
             var pose = _poses[id];
@@ -316,6 +323,9 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
         ReleaseHands();
         Place();
     }
+    private bool WristsAvailable() => (_key == "UCAV1" || _key == "UFO") &&
+        TrackedControllers.Read(true).Valid && TrackedControllers.Read(false).Valid;
+
     private void InitializeDefaults()
     {
         var valid = TryGetSeatedHead(out var head);
@@ -337,8 +347,7 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
             return false;
         if (!HudWidgetDefaultPlacement.Finite(position))
             return false;
-        head = CockpitWidgetSpace.ToLocal(eye.position, eye.rotation,
-            gameRoot.TransformPoint(NOVRHeadsetData.MapTrackingPosition(position) + CockpitProfiles.SeatOffset));
+        head = TrackingToCockpit(gameRoot, eye, NOVRHeadsetData.MapTrackingPosition(position) + CockpitProfiles.SeatOffset);
         return HudWidgetDefaultPlacement.Finite(head);
     }
 
@@ -349,8 +358,7 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
             return false;
         // The same raw tracked index fingertip drives hover, acquisition and
         // movement. A visually snapped corner pinch never feeds back into it.
-        position = CockpitWidgetSpace.ToLocal(eye.position, eye.rotation,
-            PilotHandVisuals.TouchPoint(index == 0, hand, gameRoot, true));
+        position = TrackingToCockpit(gameRoot, eye, PilotHandVisuals.TrackingTouchPoint(index == 0, hand, true));
         _handRotations[index] = Quaternion.Inverse(eye.rotation) * gameRoot.rotation * hand.Rotation;
         return TrackedControllers.Finite(position);
     }
@@ -427,7 +435,7 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
         var available = hand.Valid && hand.Grip < .65f && _hands[index].Id == null && CockpitLayout.HeldByHand(index == 0) == CockpitLayout.Element.None;
         var tip = Vector3.zero;
         if (available && Space(out var gameRoot, out _, out var eye))
-            tip = CockpitWidgetSpace.ToLocal(eye.position, eye.rotation, PilotHandVisuals.TouchPoint(index == 0, hand, gameRoot, true));
+            tip = TrackingToCockpit(gameRoot, eye, PilotHandVisuals.TrackingTouchPoint(index == 0, hand, true));
         else
             available = false;
         Widget? selected = null;
@@ -704,7 +712,7 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
     }
     private Text Label(Transform parent, string value, Vector2 position, Vector2 size, int fontSize)
     {
-        _font ??= Resources.GetBuiltinResource<Font>("Arial.ttf");
+        _font ??= Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         var rect = Rect("Layout label", parent, size);
         rect.anchoredPosition = position;
         var label = rect.gameObject.AddComponent<Text>();
@@ -717,15 +725,26 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
         return label;
     }
     private static string Preview(string id) => HudWidgetCatalog.Presentation(id).Preview;
-    private static string Idle(string id) => HudWidgetCatalog.Presentation(id).Idle;
+    private static void PlacePanel(RectTransform root, Vector3 position, Quaternion rotation, float scale,
+        Transform gameRoot, Transform uiRoot, in CockpitWidgetSpace space)
+    {
+        var local = gameRoot.InverseTransformVector(space.ToRigVector(position));
+        root.SetPositionAndRotation(uiRoot.TransformPoint(local),
+            uiRoot.rotation * Quaternion.Inverse(gameRoot.rotation) * space.EyeRotation * rotation);
+        var target = Vector3.one * (PixelSize * scale);
+        if (root.localScale.x != target.x)
+            root.localScale = target;
+    }
+
     private void Place()
     {
         var hasSpace = Space(out var gameRoot, out var uiRoot, out var eye);
         var ready = _initialPlacementDone && hasSpace && Ready();
+        var space = ready ? new CockpitWidgetSpace(eye.position, eye.rotation, gameRoot.position) : default;
         string? focused = WristMenu.IsOpen ? _menuAppearanceFocus : null;
-        if (focused == null)
+        if (_editing && focused == null)
             foreach (var pair in _widgets)
-                if (_editing && pair.Value.Appearance.IsOpen)
+                if (pair.Value.Appearance.IsOpen)
                 {
                     focused = pair.Key;
                     break;
@@ -741,20 +760,27 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
             var position = frameOrigin + frameRotation * pose.Position;
             var rotation = frameRotation * Quaternion.Euler(pose.Euler);
             var wristAlpha = WristAlpha(pair.Key, widget, position, rotation);
-            var show = ready && frameReady && wristAlpha > .001f && PlacementReady(pair.Key) && (pose.Visible || _editing);
-            widget.RootGroup.alpha = wristAlpha;
+            var show = ready && frameReady && wristAlpha > .001f && (pose.Visible || _editing);
+            if (widget.RootGroup.alpha != wristAlpha)
+                widget.RootGroup.alpha = wristAlpha;
             var emphasis = focused == null || focused == pair.Key ? 1f : .22f;
             widget.Appearance.SetState(_editing && show, pose.Visible, pose.Background, emphasis, pose.TextScale);
-            widget.Root.gameObject.SetActive(show);
+            if (widget.Root.gameObject.activeSelf != show)
+                widget.Root.gameObject.SetActive(show);
             if (!show || gameRoot == null || uiRoot == null || eye == null)
                 continue;
-            widget.Canvas.worldCamera = APIBus.CockpitHudCamera;
-            widget.Root.SetPositionAndRotation(uiRoot.TransformPoint(gameRoot.InverseTransformPoint(
-                    CockpitWidgetSpace.ToWorld(eye.position, eye.rotation, position))),
-                uiRoot.rotation * Quaternion.Inverse(gameRoot.rotation) * eye.rotation * rotation);
-            widget.Root.localScale = Vector3.one * (PixelSize * pose.Scale);
+            if (widget.Canvas.worldCamera != APIBus.CockpitHudCamera)
+                widget.Canvas.worldCamera = APIBus.CockpitHudCamera;
+            PlacePanel(widget.Root, position, rotation, pose.Scale, gameRoot, uiRoot, space);
+
+            // Always use the latest tracked pose. Static UI properties only
+            // need rewriting after a content, presentation or editor change.
+            var style = (pose.Opacity, pose.Background, emphasis, widget.HasContent);
+            if (!_editing && widget.FlightStyle == style)
+                continue;
+            widget.FlightStyle = _editing ? null : style;
             widget.Group.alpha = pose.Visible ? pose.Opacity * emphasis : 0;
-            widget.Background.color = new Color(.015f, .025f, .03f, pose.Visible ? pose.Background * emphasis : 0);
+            widget.Background.color = new Color(.015f, .025f, .03f, pose.Visible && (widget.HasContent || _editing) ? pose.Background * emphasis : 0);
             var held = _hands[0].Id == pair.Key || _hands[1].Id == pair.Key;
             var hovered = _hover[0] == pair.Key || _hover[1] == pair.Key;
             var color = held ? new Color(.3f, 1f, .8f, 1) : hovered ? new Color(.6f, 1f, 1f, .9f) : new Color(.65f, .85f, .9f, .55f);
@@ -773,28 +799,28 @@ internal sealed partial class CockpitHudWidgets : MonoBehaviour
             }
             widget.Caption.enabled = _editing;
             widget.Caption.color = new Color(1, 1, 1, emphasis);
-            if (_editing)
+            if (_editing && widget.CaptionState != (pose.Anchor, pose.Visible))
             {
+                widget.CaptionState = (pose.Anchor, pose.Visible);
                 var caption = HudWidgetProfiles.Label(pair.Key) + (pose.Anchor == HudWidgetAnchor.Cockpit ? "" :
                     pose.Anchor == HudWidgetAnchor.LeftWrist ? " · LEFT WRIST" : " · RIGHT WRIST") + (pose.Visible ? "" : " · HIDDEN");
                 if (widget.Caption.text != caption)
                     widget.Caption.text = caption;
             }
-            var idle = Idle(pair.Key);
-            widget.Placeholder.enabled = (!widget.HasContent || !pose.Visible) && (_editing || pose.Visible && idle.Length > 0);
+            widget.Placeholder.enabled = _editing && (!widget.HasContent || !pose.Visible);
             if (widget.Placeholder.enabled)
             {
                 var previewSize = HudWidgetProfiles.SupportsTextSize(pair.Key) ? Mathf.RoundToInt(20 * pose.TextScale) : 20;
                 if (widget.Placeholder.fontSize != previewSize)
                     widget.Placeholder.fontSize = previewSize;
-                var text = _editing ? Preview(pair.Key) : idle;
+                var text = Preview(pair.Key);
                 if (widget.Placeholder.text != text)
                     widget.Placeholder.text = text;
-                widget.Placeholder.color = _editing ? new Color(1, 1, 1, emphasis) : new Color(.56f, .9f, .68f, pose.Opacity * .65f * emphasis);
+                widget.Placeholder.color = new Color(1, 1, 1, emphasis);
             }
         }
-        PlaceWristDockPreviews(ready && hasSpace, gameRoot, uiRoot, eye);
-        if (ready && !_pendingAuxiliaryPlacement && _widgets.Count > 0)
+        PlaceWristDockPreviews(ready, gameRoot, uiRoot, space);
+        if (ready && _widgets.Count > 0)
         {
             _placedCurrentContext = true;
             _placedGameRoot = gameRoot;

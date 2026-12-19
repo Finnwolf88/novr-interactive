@@ -16,6 +16,11 @@
     <NuclearOptionGameDirResolved Condition="'$(NuclearOptionGameDirResolved)' == ''">NUCLEAR_OPTION_NOT_FOUND</NuclearOptionGameDirResolved>
 
     <NuclearOptionManagedDir>$(NuclearOptionGameDirResolved)/NuclearOption_Data/Managed</NuclearOptionManagedDir>
+    <!-- Unity 6 exposes Span in its own Mono framework. Use those assemblies
+         for the net48 game projects only. Never ship the player's framework. -->
+    <FrameworkPathOverride Condition="'$(FrameworkPathOverride)' == '' And Exists('$(NuclearOptionManagedDir)/mscorlib.dll') And
+          ('$(MSBuildProjectName)' == 'NOVR' Or '$(MSBuildProjectName)' == 'NOVR.Patcher' Or
+           '$(MSBuildProjectName)' == 'NOVR.XR.Management' Or '$(MSBuildProjectName)' == 'NOVR.XR.OpenXR')">$(NuclearOptionManagedDir)</FrameworkPathOverride>
     <NuclearOptionBepInExCoreDir>$(NuclearOptionGameDirResolved)/BepInEx/core</NuclearOptionBepInExCoreDir>
     <NuclearOptionPluginDeployPath>BepInEx/plugins/NOVR</NuclearOptionPluginDeployPath>
     <NuclearOptionPatcherDeployPath>BepInEx/patchers/NOVR</NuclearOptionPatcherDeployPath>

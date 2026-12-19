@@ -2,6 +2,7 @@
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
   <ItemGroup>
     <Compile Include="../../NOVR/Rendering/CockpitScreenCadence.cs" Link="CockpitScreenCadence.cs" />
+    <Compile Include="../../NOVR/Rendering/CloudRenderScale.cs" Link="CloudRenderScale.cs" />
     <Compile Include="../../NOVR/Rendering/SharedEyeShadows.cs" Link="SharedEyeShadows.cs" />
   </ItemGroup>
 </Project>

@@ -11,7 +11,7 @@ namespace NOVR.Compatibility;
 internal static class StartupDiagnostics
 {
     // The game build this version's patches were written and checked against.
-    internal const string SupportedGameVersion = "0.34.6";
+    internal const string SupportedGameVersion = "0.35";
 
     private static readonly List<string> Messages = new();
     internal static Action<string>? Log { get; set; }

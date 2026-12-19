@@ -19,9 +19,13 @@ internal sealed partial class WristMenu
         Setting(parent, "Smooth cockpit map", image.SmoothCockpitMap, 1, 15);
         Note(parent, "Stops screen text and map terrain from sparkling\nas your head moves. The map copy uses video memory.", -39, 52);
         Section(parent, "Scenery", -90);
+#if NOVR_UNITY6
+        Note(parent, "The game controls volumetric clouds in this preview.", -140, 52);
+#else
         Setting(parent, "Hide distant cloud banks", () => GameplayPatches.DistantCloudBanks.HideInVr,
             GameplayPatches.DistantCloudBanks.SetHideInVr, 0, -137);
         Note(parent, "Distant clouds apply in single player only.\nSwitch any option off if it looks wrong in VR.", -195, 52);
+#endif
         return page;
     }
 }

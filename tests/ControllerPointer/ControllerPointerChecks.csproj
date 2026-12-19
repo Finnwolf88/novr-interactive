@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../NOVR/VrUi/HarmonyPatches/ControllerMapPatch.cs" Link="ControllerMapPatch.cs" />
+    <Compile Include="../../NOVR/VrUi/Map/MaximizedMapCommandInput.cs" Link="MaximizedMapCommandInput.cs" />
+    <Compile Include="../../NOVR/Input/ControllerButtonNames.cs" Link="ControllerButtonNames.cs" />
+    <Compile Include="../../NOVR/VrUi/Native/Shared/NativeButtonFeedback.cs" Link="NativeButtonFeedback.cs" />
+    <Compile Include="../../NOVR/Feedback/InteractionSoundWave.cs" Link="InteractionSoundWave.cs" />
     <Compile Include="../../NOVR/VrUi/Input/ControllerUiPointer.cs" Link="ControllerUiPointer.cs" />
     <Compile Include="../../NOVR/VrUi/Input/VrUiCursor.cs" Link="VrUiCursor.cs" />
     <Compile Include="../../NOVR/VrUi/Input/UiPointerOwnership.cs" Link="UiPointerOwnership.cs" />

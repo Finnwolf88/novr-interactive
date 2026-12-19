@@ -100,7 +100,8 @@ namespace UnityEngine
     }
     public static class Resources
     {
-        public static T GetBuiltinResource<T>(string _) where T : new() => new();
+        public static T GetBuiltinResource<T>(string name) where T : new() =>
+            typeof(T) == typeof(Font) && name != "LegacyRuntime.ttf" ? throw new System.ArgumentException(name) : new T();
     }
     public enum TextAnchor
     {
@@ -116,6 +117,7 @@ namespace UnityEngine.UI
     public sealed class Button : UnityEngine.Component
     {
         public bool interactable = true;
+        public UnityEngine.Color normalColor;
     }
     public sealed class Text : UnityEngine.Component
     {
@@ -192,10 +194,28 @@ namespace UnityEngine.UI
         }
     }
 }
+namespace NOVR.VrUi.Native
+{
+    internal static class NativeButtonFeedback
+    {
+        internal static void Highlight(UnityEngine.Component component) { }
+        internal static void Configure(UnityEngine.UI.Button button, UnityEngine.Color normalColor) =>
+            button.normalColor = normalColor;
+    }
+}
+internal static class PlayerSettings
+{
+    internal static int hudWeapons = 1;
+}
 namespace NOVR
 {
     internal sealed partial class ModConfiguration
     {
+        internal readonly AlertSettings CockpitAlerts = new();
+        internal sealed class AlertSettings
+        {
+            internal readonly BepInEx.Configuration.ConfigEntry<bool> Feed = new(true, new(null));
+        }
         internal readonly BepInEx.Configuration.ConfigEntry<bool> FocusedFlightHud = new(false, new(null));
         // Production defaults this on; the legacy additive checks below run with it off.
         internal readonly BepInEx.Configuration.ConfigEntry<bool> SymbolsFollowFlightHud = new(false, new(null));
@@ -236,10 +256,16 @@ namespace NOVR.VrUi.SpecialBehavior
     {
         internal const float MinScale = .35f, MaxScale = 3f, MinOpacity = .25f;
         internal const float MinTextScale = .65f, MaxTextScale = 1.5f;
-        internal static bool SupportsTextSize(string id) => id is "feed" or "objectives";
+        internal static bool SupportsTextSize(string id) => id == "feed";
         internal static float SanitizeTextScale(float value) => float.IsFinite(value) ? Math.Clamp(value, MinTextScale, MaxTextScale) : 1;
-        internal static readonly string[] Ids = { "weapons", "countermeasures", "power", "threats", "ew", "feed", "map", "damage", "objectives" };
-        internal static string Label(string id) => id;
+        internal static readonly string[] Ids = { "map", "weapons", "feed" };
+        internal static string Label(string id) => id switch
+        {
+            "map" => "Map",
+            "weapons" => "Weapons",
+            "feed" => "Kill feed",
+            _ => throw new ArgumentException(id)
+        };
         internal static HudWidgetPose Sanitize(string id, HudWidgetPose pose) => pose;
     }
     internal sealed class CockpitHudWidgets
@@ -248,14 +274,14 @@ namespace NOVR.VrUi.SpecialBehavior
         internal static bool Editing => Instance?.Preview == true;
         internal bool Preview, Available = true, SnapEnabled = true;
         internal bool CanSaveProfile => Available;
-        internal int Begins, AppearanceSaves, AngleWrites;
+        internal int Begins, AppearanceSaves, AngleWrites, PreviewResets, PanelResets;
         internal int ProfileSlot = 1;
         internal string ProfileAircraftName = "FS-20 Revoker";
         internal readonly List<int> SaveRequests = new(), LoadRequests = new(), SuccessfulSaves = new(), SuccessfulLoads = new();
         internal string SelectedId = "weapons";
         internal string? AppearanceFocus;
         internal void FocusAppearance(string? id) => AppearanceFocus = id;
-        private Dictionary<string, HudWidgetPose> _poses = HudWidgetProfiles.Ids.ToDictionary(x => x, _ => new HudWidgetPose { Position = new(.2f, -.3f, .4f), Scale = 1, Opacity = 1, Visible = true, TextScale = 1 });
+        private Dictionary<string, HudWidgetPose> _poses = HudWidgetProfiles.Ids.ToDictionary(x => x, id => new HudWidgetPose { Position = new(.2f, -.3f, .4f), Scale = 1, Opacity = 1, Visible = id != "weapons", TextScale = 1 });
         private Dictionary<string, HudWidgetPose>? _before;
         internal void Begin()
         {
@@ -275,9 +301,8 @@ namespace NOVR.VrUi.SpecialBehavior
         internal void BringWithinReach()
         {
         }
-        internal void ResetPreview()
-        {
-        }
+        internal void ResetPreview() => PreviewResets++;
+        internal void ResetPanels() => PanelResets++;
         // The fixture records routing; actual persistence and unified layout
         // transactions are exercised by the profile/manager checks separately.
         internal bool SaveToSlot(int slot)
@@ -348,7 +373,12 @@ namespace NOVR.VrUi
         internal Text BackplateLabel => _hudBackplateLabel!;
         internal Text AngleInfo => _hudAngleInfo!;
         internal Text ProfilesInfo => _aircraftProfilesInfo!;
+        internal Text LayoutInfo => _layoutInfo!;
+        internal Text WidgetInfo => _hudWidgetInfo!;
         internal string ActivePage => _pages.Single(page => page.activeSelf).Name;
+        internal int PageVisits;
+        internal Image Indicator(string id) => _panelTabs.Single(t => t.id == id).indicator;
+        internal Button Tab(string id) => _panelTabs.Single(t => t.id == id).button;
         internal bool ButtonsHavePageParents => _buttons.All(button =>
             button.label.transform.parent.parent.gameObject.Name == button.page);
         internal string ScalarPage(string title) => Scalar(title).transform.parent.gameObject.Name;
@@ -359,11 +389,15 @@ namespace NOVR.VrUi
             _pages.Add(page);
             return page;
         }
-        private Text AddButton(Transform parent, string text, int column, int row, Action? action)
+        private Text AddButton(Transform parent, string text, int column, int row, Action? action, int columns = 2)
         {
             var button = new GameObject(text, typeof(Button));
             var label = Label(button.transform, text, default, default, 20);
             button.transform.SetParent(parent, false);
+            var bounds = WristMenuNavigation.ButtonBounds(column, row, columns);
+            var rect = (RectTransform)button.transform;
+            rect.anchoredPosition = new Vector2(bounds.X, bounds.Y);
+            rect.sizeDelta = new Vector2(bounds.Width, bounds.Height);
             _buttons.Add((parent.gameObject.Name, column, row, label, action));
             return label;
         }
@@ -377,6 +411,7 @@ namespace NOVR.VrUi
         }
         private void ShowPage(GameObject page)
         {
+            PageVisits++;
             foreach (var other in _pages)
                 other.activeSelf = other == page;
         }
@@ -390,6 +425,7 @@ namespace NOVR.VrUi
             Refresh();
         }
         internal void Appearance() => OpenWidgetAppearance();
+        internal void Layout() => ShowLayoutControls();
         internal void Profiles() => OpenAircraftProfiles();
         internal void Refresh()
         {

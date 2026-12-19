@@ -9,14 +9,16 @@ internal sealed class HandleReachFeedback
 
     internal bool Update(bool valid, bool held, float distance, float radius, float now)
     {
+        // A menu or tracking dropout can leave the hand parked on the
+        // handle. Recovery alone is not a fresh approach.
         if (!valid || !FlightControlMath.IsFinite(distance) || distance < 0 ||
             !FlightControlMath.IsFinite(radius) || radius <= 0 || !FlightControlMath.IsFinite(now))
         {
-            Reset();
+            Reset(requireExit: true);
             return false;
         }
         if (now < _lastTime)
-            Reset();
+            Reset(requireExit: true);
         _lastTime = now;
         if (held)
         {
@@ -38,9 +40,9 @@ internal sealed class HandleReachFeedback
         return true;
     }
 
-    internal void Reset()
+    internal void Reset(bool requireExit = false)
     {
-        _inside = false;
+        _inside = requireExit;
         _nextPulse = _lastTime = 0;
     }
 }

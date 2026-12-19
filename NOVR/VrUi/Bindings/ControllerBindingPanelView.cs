@@ -39,7 +39,6 @@ internal sealed partial class ControllerBindingPanel
         Footer("Bindings", 0, Home);
         Footer("Done", 176, _close);
         Home();
-        OpenDiagram();
         LayerHelper.SetLayerRecursive(_root.transform, LayerHelper.GetVrUiLayer());
     }
     internal void Refresh()
@@ -71,7 +70,7 @@ internal sealed partial class ControllerBindingPanel
             item.SetActive(item == page);
         Refresh();
     }
-    private void Back()
+    internal void Back()
     {
         if (_history.Count <= 1)
         {
@@ -179,9 +178,9 @@ internal sealed partial class ControllerBindingPanel
         var assigned = fixedGrip ? Array.Empty<ControllerActionId>() : ControllerDiagramModel.Assigned(_diagramLeft, selected,
             _diagramHardware, StickLeft, Bindings.Get);
         _diagramInfo.text = (_diagramLeft ? "LEFT · " : "RIGHT · ") + (fixedGrip ? "GRIP" : ControllerButtonNames.Describe(selected, _diagramLeft, _diagramHardware == ControllerBindingProfile.Frame)) + "\n" +
-            (fixedGrip ? "Holds the nearby stick or throttle.\nSet HOLD / TOGGLE in Flight controls.\nGrip and thumbstick axes cannot be rebound here." :
-             assigned.Length == 0 ? "Unassigned. Choose an action below." : string.Join("\n", assigned.Take(3).Select(a => ControllerBindings.ActionLabel(a) +
-                (a == ControllerActionId.Map ? " · free" : a == ControllerActionId.WristMenu ? " · any grip" : " · gripped"))) + (assigned.Length > 3 ? "\nMore assignments below." : ""));
+            (fixedGrip ? "Holds the nearby stick or throttle.\nSet HOLD / TOGGLE under Controls.\nGrip and thumbstick axes cannot be rebound here." :
+             assigned.Length == 0 ? "Unassigned. Choose an action below." : string.Join("\n", assigned.Take(3).Select(a =>
+                ControllerBindings.ActionLabel(a) + " · " + DiagramContext(a, assigned))));
         for (var i = 0; i < _diagramActions.Count; i++)
         {
             var index = _diagramActionPage * ActionsPerPage + i;
@@ -192,7 +191,7 @@ internal sealed partial class ControllerBindingPanel
                 continue;
             var action = actions[index];
             item.label.text = (assigned.Contains(action) ? "Edit · " : "Assign · ") + ControllerBindings.ActionLabel(action);
-            item.button.interactable = ControllerBindings.IsBindingAvailable(_diagramHardware, _diagramLeft, action, selected);
+            item.button.interactable = Bindings.CanAssign(action, _diagramLeft, selected);
         }
         _diagramPrevious.gameObject.SetActive(!fixedGrip);
         _diagramNext.gameObject.SetActive(!fixedGrip);
@@ -200,7 +199,20 @@ internal sealed partial class ControllerBindingPanel
         _diagramNext.interactable = (_diagramActionPage + 1) * ActionsPerPage < actions.Length;
         _diagramPageNumber.text = fixedGrip ? "Thumbstick axes retain their flight / nozzle functions.\nFree click opens the native option wheel.\nThese fixed interactions are not binding assignments." :
             $"Actions {_diagramActionPage + 1} / {(actions.Length + ActionsPerPage - 1) / ActionsPerPage}\n" +
-            (selected == ControllerButton.StickClick ? "Held click is editable; free click stays the wheel." : "Choose an action to review before saving.") + "\nExisting sharing and undo rules still apply.";
+            (selected == ControllerButton.StickClick ? "Held click is editable; free click stays the wheel." : "Choose an action to review before saving.") + "\n" +
+            (assigned.Any(Bindings.IsSuppressed) ? "Conflict · Reassign the blocked actions." : "Changes can be undone under Bindings.");
+    }
+    private static string DiagramContext(ControllerActionId action, ControllerActionId[] assigned)
+    {
+        if (Bindings.IsSuppressed(action))
+            return "blocked";
+        return action switch
+        {
+            ControllerActionId.MapCancel => "full map only",
+            ControllerActionId.Map => assigned.Any(ControllerBindings.RequiresGrip) ? "free to open" : "free or gripped",
+            ControllerActionId.WristMenu or ControllerActionId.ChangeView => "any grip",
+            _ => "gripped"
+        };
     }
     private void EditDiagramAction(int index)
     {
@@ -210,10 +222,10 @@ internal sealed partial class ControllerBindingPanel
         if (index < 0 || index >= ControllerBindingDefaults.Actions.Length)
             return;
         var action = ControllerBindingDefaults.Actions[index];
-        if (!ControllerBindings.IsBindingAvailable(_diagramHardware, _diagramLeft, action, _diagramButton.Value))
+        if (!Bindings.CanAssign(action, _diagramLeft, _diagramButton.Value))
             return;
         _editingAction = action;
-        _editingProfile = Bindings.EffectiveProfile;
+        CaptureEdit();
         _pendingBinding = ControllerDiagramModel.Proposed(Bindings.Get(action), _diagramLeft, _diagramButton.Value, StickLeft);
         ShowPage(_bindingEditPage!);
         RefreshBindingEditor();

@@ -233,43 +233,24 @@ internal static class ThirdPartyModBridges
             return true;
         }
 
-        if (__0 == null || __0.unit == null || __0.image == null)
+        if (__0 == null || __0.image == null)
             return false;
 
         var markerTransform = _markerTransform != null ? _markerTransform(__0) : __0.image.transform;
-        if (markerTransform == null)
-            return false;
-        markerTransform.rotation = view.HudRotation;
-
-        global::GlobalPosition knownPosition;
-        if (!__0.outdated)
+        var hq = _fastPassHq;
+        if (__0.outdated && hq == null)
         {
-            knownPosition = __0.unit.GlobalPosition();
+            var hud = SceneSingleton<global::CombatHUD>.i;
+            hq = hud != null && hud.aircraft != null ? hud.aircraft.NetworkHQ : null;
         }
-        else
-        {
-            var hq = _fastPassHq;
-            if (hq == null)
-            {
-                var hud = SceneSingleton<global::CombatHUD>.i;
-                hq = hud != null && hud.aircraft != null ? hud.aircraft.NetworkHQ : null;
-            }
-            if (hq == null || !hq.TryGetKnownPosition(__0.unit, out knownPosition))
-                return false;
-        }
-
-        var knownWorldPosition = knownPosition.ToLocalPosition();
-        if (Vector3.Dot(knownWorldPosition - view.MainPosition, view.MainForward) < 0.0f)
+        if (markerTransform == null || !HudMarkerProjection.TryResolve(__0, hq, out var knownWorldPosition))
         {
             if (__0.image.enabled)
                 __0.image.enabled = false;
             return false;
         }
-
-        if (!__0.image.enabled)
-            __0.image.enabled = true;
-        if (view.TryProject(knownWorldPosition, out var targetHudPosition))
-            markerTransform.position = targetHudPosition;
+        markerTransform.rotation = view.HudRotation;
+        HudMarkerProjection.Place(__0.image, markerTransform, view, knownWorldPosition);
         return false;
     }
 

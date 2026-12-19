@@ -8,7 +8,15 @@ public sealed class ControllerBindings
     internal readonly ConfigEntry<ControllerBindingProfile> Profile;
     private readonly Bank _frame, _touch;
     private ControllerBindingProfile _lastEffective;
+    private ControllerHardwareProfile _leftDevice, _rightDevice;
+    private int _leftMissing, _rightMissing;
+    private bool _stickLeft;
     private int _changeVersion;
+    private int _checkedVersion = -1;
+    private readonly bool[] _suppressed = new bool[ControllerBindingDefaults.Actions.Length];
+    private string _conflictSummary = "";
+    private bool _allowPrimaryOrder;
+    private TouchLayout _touchPreset;
     private Bank Active => EffectiveProfile == ControllerBindingProfile.Touch ? _touch : _frame;
     private ControllerBindingBank Values => Active.Values;
     public ConfigEntry<bool> PointerEnabled => Values.PointerEnabled;
@@ -47,17 +55,19 @@ public sealed class ControllerBindings
         get
         {
             var effective = Profile.Value;
+            var left = TrackedControllers.Profile(true);
+            var right = TrackedControllers.Profile(false);
             if (effective == ControllerBindingProfile.Auto)
             {
-                var left = TrackedControllers.Profile(true);
-                var right = TrackedControllers.Profile(false);
                 effective = left == ControllerHardwareProfile.SteamFrame || right == ControllerHardwareProfile.SteamFrame ? ControllerBindingProfile.Frame :
                     left == ControllerHardwareProfile.Touch || right == ControllerHardwareProfile.Touch || left == ControllerHardwareProfile.Other || right == ControllerHardwareProfile.Other
                         ? ControllerBindingProfile.Touch : _lastEffective == ControllerBindingProfile.Touch ? ControllerBindingProfile.Touch : ControllerBindingProfile.Frame;
             }
-            if (_lastEffective != effective)
+            if (_lastEffective != effective || _leftDevice != left || _rightDevice != right)
             {
                 _lastEffective = effective;
+                _leftDevice = left;
+                _rightDevice = right;
                 Changed();
             }
             return effective;
@@ -68,14 +78,77 @@ public sealed class ControllerBindings
         get
         {
             _ = EffectiveProfile;
+            var leftHanded = ModConfiguration.Instance.MotionControls.LeftHanded.Value;
+            var leftMissing = TrackedControllers.UnavailableButtons(true);
+            var rightMissing = TrackedControllers.UnavailableButtons(false);
+            if (_stickLeft != leftHanded || _leftMissing != leftMissing || _rightMissing != rightMissing)
+            {
+                _stickLeft = leftHanded;
+                _leftMissing = leftMissing;
+                _rightMissing = rightMissing;
+                Changed();
+            }
             return _changeVersion;
         }
     }
+    internal TouchLayout TouchPreset { get { CheckBindings(); return _touchPreset; } }
+    internal string ConflictSummary { get { CheckBindings(); return _conflictSummary; } }
+    internal bool AllowPrimaryOrder { get { CheckBindings(); return _allowPrimaryOrder; } }
+    internal bool IsSuppressed(ControllerActionId action)
+    {
+        CheckBindings();
+        return _suppressed[(int)action];
+    }
+    // Keep the saved assignments visible to the editor even when the live
+    // hardware or handedness makes them collide. Only dispatch is suppressed.
+    private void CheckBindings()
+    {
+        var revision = ChangeVersion;
+        if (revision == _checkedVersion)
+            return;
+        var bank = _lastEffective == ControllerBindingProfile.Touch ? _touch : _frame;
+        _touchPreset = _touch.TouchPreset;
+        _allowPrimaryOrder = bank != _touch || _touchPreset != TouchLayout.Compact;
+        _conflictSummary = "";
+        System.Array.Clear(_suppressed, 0, _suppressed.Length);
+        var actions = ControllerBindingDefaults.Actions;
+        for (var i = 0; i < actions.Length; i++)
+        {
+            var action = actions[i];
+            var binding = bank.Get(action);
+            if (binding.Button == ControllerButton.None)
+                continue;
+            var left = ResolveLeft(binding.Hand, _stickLeft);
+            var profile = PhysicalProfile(left);
+            var frame = profile == ControllerBindingProfile.Frame;
+            if (ControllerBindingDefaults.UsesMapPrimary(action, binding.Button, frame))
+                _allowPrimaryOrder = false;
+            if (!IsBindingAvailable(profile, left, action, binding.Button) ||
+                Missing(left ? _leftMissing : _rightMissing, binding.Button, profile))
+            {
+                _suppressed[i] = true;
+                Report(ActionLabel(action) + " unavailable on " + (left ? "left" : "right"));
+                continue;
+            }
+            for (var j = 0; j < i; j++)
+            {
+                var other = actions[j];
+                var previous = bank.Get(other);
+                if (!ControllerBindingDefaults.Conflict(action, binding, other, previous, _stickLeft, frame))
+                    continue;
+                _suppressed[i] = _suppressed[j] = true;
+                Report((left ? "L " : "R ") + ControllerButtonNames.Describe(binding.Button, left, frame) +
+                    " · " + ActionLabel(other) + " / " + ActionLabel(action));
+            }
+        }
+        _checkedVersion = revision;
+    }
+    private void Report(string conflict) => _conflictSummary += (_conflictSummary.Length > 0 ? "\n" : "") + conflict;
     internal ControllerActionBinding Get(ControllerActionId action) => Active.Get(action);
     internal void Set(ControllerActionId action, ControllerActionBinding binding)
     {
         var left = ResolveLeft(binding.Hand, ModConfiguration.Instance.MotionControls.LeftHanded.Value);
-        if (!IsBindingAvailable(ButtonProfile(left), left, action, binding.Button))
+        if (!CanAssign(action, left, binding.Button))
             return;
         Active.Set(action, binding);
         if (action == ControllerActionId.SelectTarget && (binding.Hand == ControllerHandRole.Stick || binding.Hand == ControllerHandRole.Throttle))
@@ -90,29 +163,28 @@ public sealed class ControllerBindings
     {
         var leftHanded = ModConfiguration.Instance.MotionControls.LeftHanded.Value;
         var left = ResolveLeft(binding.Hand, leftHanded);
-        if (!IsBindingAvailable(ButtonProfile(left), left, action, binding.Button))
+        if (!CanAssign(action, left, binding.Button))
             return false;
         var conflicts = GetConflicts(action, binding, leftHanded);
         if (conflicts.Length > 0 && !replaceConflicts)
             return false;
         var bank = Active;
-        var before = bank.Capture();
+        var next = bank.Capture();
         foreach (var other in conflicts)
-            bank.Set(other, new(ControllerButton.None, bank.Get(other).Hand));
-        bank.Set(action, binding);
-        if (action == ControllerActionId.SelectTarget && (binding.Hand == ControllerHandRole.Stick || binding.Hand == ControllerHandRole.Throttle))
-            bank.Values.SelectTargetOnStick.Value = binding.Hand == ControllerHandRole.Stick;
-        bank.RememberEdit(before, ActionLabel(action));
+            next.Unassign(other);
+        next.Set(action, binding);
+        bank.Commit(next, ActionLabel(action));
         return true;
     }
 
     internal bool UndoEdit() => Active.Undo();
-    internal void ResetProfile()
+    internal void ResetProfile() => Active.Reset(TouchLayout.Classic, "Restore defaults");
+    internal bool ApplyTouchPreset(TouchLayout layout)
     {
-        var bank = Active;
-        var before = bank.Capture();
-        bank.Reset();
-        bank.RememberEdit(before, "Restore defaults");
+        if (EffectiveProfile != ControllerBindingProfile.Touch || layout is not (TouchLayout.Classic or TouchLayout.Compact))
+            return false;
+        _touch.Reset(layout, "Touch " + layout);
+        return true;
     }
     internal static bool ResolveLeft(ControllerHandRole role, bool leftHanded) => ControllerBindingDefaults.ResolveLeft(role, leftHanded);
     internal static string ActionLabel(ControllerActionId action) => ControllerBindingDefaults.ActionLabel(action);
@@ -122,12 +194,34 @@ public sealed class ControllerBindings
     internal static bool IsButtonAvailable(ControllerBindingProfile profile, bool left, ControllerButton button) => ControllerBindingDefaults.IsButtonAvailable(profile, left, button);
     internal static bool IsBindingAvailable(ControllerBindingProfile profile, bool left, ControllerActionId action, ControllerButton button) =>
         ControllerBindingDefaults.IsBindingAvailable(profile, left, action, button);
-    internal ControllerBindingProfile ButtonProfile(bool left) => EffectiveProfile;
+    // A forced bank controls storage, not which buttons exist on each device.
+    // Disconnected hands can still be edited using the chosen bank's layout.
+    internal ControllerBindingProfile ButtonProfile(bool left)
+    {
+        _ = EffectiveProfile;
+        return PhysicalProfile(left);
+    }
+    private ControllerBindingProfile PhysicalProfile(bool left) => (left ? _leftDevice : _rightDevice) switch
+    {
+        ControllerHardwareProfile.SteamFrame => ControllerBindingProfile.Frame,
+        ControllerHardwareProfile.Touch or ControllerHardwareProfile.Other => ControllerBindingProfile.Touch,
+        _ => _lastEffective
+    };
     internal bool IsButtonAvailable(ControllerActionBinding binding, bool leftHanded)
     {
         var left = ResolveLeft(binding.Hand, leftHanded);
-        return IsButtonAvailable(ButtonProfile(left), left, binding.Button);
+        var profile = ButtonProfile(left);
+        return IsButtonAvailable(profile, left, binding.Button) &&
+            !Missing(TrackedControllers.UnavailableButtons(left), binding.Button, profile);
     }
+    internal bool CanAssign(ControllerActionId action, bool left, ControllerButton button)
+    {
+        var profile = ButtonProfile(left);
+        return IsBindingAvailable(profile, left, action, button) &&
+            !Missing(TrackedControllers.UnavailableButtons(left), button, profile);
+    }
+    private static bool Missing(int mask, ControllerButton button, ControllerBindingProfile profile) =>
+        button != ControllerButton.None && (mask & (1 << (int)ControllerButtonNames.Resolve(button, profile == ControllerBindingProfile.Frame))) != 0;
     internal ControllerActionId[] GetConflicts(ControllerActionId action, ControllerActionBinding proposed, bool leftHanded)
     {
         var result = new List<ControllerActionId>();
@@ -140,11 +234,12 @@ public sealed class ControllerBindings
     internal ThrottleButtons ThrottleButtons => new(Brake.Value, Countermeasures.Value,
         Get(ControllerActionId.SelectTarget).Hand == ControllerHandRole.Stick ? ControllerButton.None : SelectTarget.Value, NextCountermeasure.Value);
     internal void ApplyVtolStyle() => ResetProfile();
-    internal void ApplyThrottleLayout(ThrottleBindingLayout layout)
+    internal bool ApplyThrottleLayout(ThrottleBindingLayout layout, bool replaceConflicts = false)
     {
+        if (layout == ThrottleBindingLayout.Custom)
+            return false;
         var preset = ThrottleBindingProfiles.Get(layout);
         var leftHanded = ModConfiguration.Instance.MotionControls.LeftHanded.Value;
-        var profile = EffectiveProfile;
         var updates = new (ControllerActionId action, ControllerActionBinding binding)[]
         {
             (ControllerActionId.Brake, new(preset.Brake, ControllerHandRole.Throttle)),
@@ -154,20 +249,30 @@ public sealed class ControllerBindings
             (ControllerActionId.NextCountermeasure, new(preset.NextCountermeasure, ControllerHandRole.Throttle))
         };
         var bank = Active;
-        var before = bank.Capture();
+        var next = bank.Capture();
+        foreach (var (action, binding) in updates)
+            next.Set(action, binding);
+        // Compare the final layout, not a partially applied preset. A swap
+        // between two updated controls must not displace either assignment.
         foreach (var (action, binding) in updates)
         {
             var left = ResolveLeft(binding.Hand, leftHanded);
-            if (!IsBindingAvailable(profile, left, action, binding.Button))
-                continue;
-            foreach (var other in GetConflicts(action, binding, leftHanded))
-                bank.Set(other, new(ControllerButton.None, bank.Get(other).Hand));
-            bank.Set(action, binding);
-            if (action == ControllerActionId.SelectTarget && (binding.Hand == ControllerHandRole.Stick || binding.Hand == ControllerHandRole.Throttle))
-                bank.Values.SelectTargetOnStick.Value = binding.Hand == ControllerHandRole.Stick;
+            var profile = ButtonProfile(left);
+            if (!CanAssign(action, left, binding.Button))
+                return false;
+            foreach (var other in ControllerBindingDefaults.Actions)
+            {
+                if (!ControllerBindingDefaults.Conflict(action, binding, other, next.Bindings[other], leftHanded, profile == ControllerBindingProfile.Frame))
+                    continue;
+                if (!replaceConflicts || other is ControllerActionId.Brake or ControllerActionId.Countermeasures or
+                    ControllerActionId.SelectTarget or ControllerActionId.NextCountermeasure)
+                    return false;
+                next.Unassign(other);
+            }
         }
-        bank.RememberEdit(before, "Throttle layout");
+        bank.Commit(next, "Throttle layout");
         ControllerActions.Instance?.ResetButtons();
+        return true;
     }
     internal float ReadFlight(ControllerSample hand, bool left, ControllerButton button) => Read(hand, button);
     internal static float Read(ControllerSample hand, ControllerButton button) => ControllerBindingBank.Read(hand, button);
@@ -185,6 +290,7 @@ public sealed class ControllerBindings
     private sealed class Bank
     {
         internal readonly ControllerBindingBank Values;
+        private readonly ConfigFile _config;
         private readonly ControllerBindingProfile _profile;
         private readonly Dictionary<ControllerActionId, Slot> _slots = new();
         private Snapshot? _beforeEdit, _afterEdit;
@@ -193,11 +299,20 @@ public sealed class ControllerBindings
         {
             internal readonly Dictionary<ControllerActionId, ControllerActionBinding> Bindings = new();
             internal bool SelectOnStick;
+            internal void Set(ControllerActionId action, ControllerActionBinding binding)
+            {
+                Bindings[action] = binding;
+                if (action == ControllerActionId.SelectTarget && binding.Hand is ControllerHandRole.Stick or ControllerHandRole.Throttle)
+                    SelectOnStick = binding.Hand == ControllerHandRole.Stick;
+            }
+            internal void Unassign(ControllerActionId action) => Bindings[action] = new(ControllerButton.None, Bindings[action].Hand);
         }
         internal Bank(ConfigFile config, ControllerBindingProfile profile, System.Action changed)
         {
+            _config = config;
             _profile = profile;
             var section = profile == ControllerBindingProfile.Touch ? "VR Controller Bindings - Touch" : "VR Controller Bindings";
+            var existingTouch = profile == ControllerBindingProfile.Touch && ControllerBindingBank.HasSavedValue(config, section);
             Values = new ControllerBindingBank(config, section, profile == ControllerBindingProfile.Touch);
             void Watch<T>(ConfigEntry<T> entry) => entry.SettingChanged += (_, _) => changed();
             Watch(Values.PointerEnabled);
@@ -207,6 +322,10 @@ public sealed class ControllerBindings
             foreach (var action in ControllerBindingDefaults.Actions)
             {
                 var preset = ControllerBindingDefaults.Get(profile, action);
+                // The new shortcut is opt-in for anyone who already has a
+                // Touch bank. Bind still restores any explicit saved value.
+                if (existingTouch && action == ControllerActionId.MapCancel)
+                    preset = new(ControllerButton.None, preset.Hand);
                 var button = action switch
                 {
                     ControllerActionId.Guns => Values.Fire,
@@ -229,11 +348,13 @@ public sealed class ControllerBindings
                 // stays on physical left when the flight handles are mirrored.
                 if (profile == ControllerBindingProfile.Frame && action == ControllerActionId.WristMenu && button.Value != ControllerButton.Menu)
                     role = ControllerHandRole.Throttle;
+                // Only the old single-key layout needs the wheel migration.
+                // Keep explicit modern hand/button pairs available for repair.
+                var legacyClick = (action == ControllerActionId.Map || action == ControllerActionId.WristMenu) &&
+                    button.Value == ControllerButton.StickClick && !ControllerBindingBank.HasSavedValue(config, section, action + " Hand");
                 var hand = config.Bind(section, action + " Hand", role,
                     "Hand for " + ActionLabel(action) + ". Stick/throttle follow cockpit handedness; Left/Right remain physical.");
-                // Free thumbstick click now always belongs to the native hand wheel.
-                // Repair only imported global bindings that would become unreachable.
-                if ((action == ControllerActionId.Map || action == ControllerActionId.WristMenu) && button.Value == ControllerButton.StickClick)
+                if (legacyClick)
                 {
                     button.Value = preset.Button;
                     hand.Value = preset.Hand;
@@ -252,7 +373,7 @@ public sealed class ControllerBindings
                     foreach (var action in ControllerBindingDefaults.Actions)
                     {
                         var expected = ControllerBindingDefaults.Get(profile, action);
-                        if (action == ControllerActionId.NextCountermeasure)
+                        if (action == ControllerActionId.NextCountermeasure || action == ControllerActionId.MapCancel)
                             expected = new(ControllerButton.None, ControllerHandRole.Throttle);
                         var actual = Get(action);
                         oldDefault &= actual.Button == expected.Button && actual.Hand == expected.Hand;
@@ -267,6 +388,19 @@ public sealed class ControllerBindings
             }
         }
         internal ControllerActionBinding Get(ControllerActionId action) => new(_slots[action].Button.Value, _slots[action].Hand.Value);
+        internal TouchLayout TouchPreset => MatchesTouch(TouchLayout.Classic) ? TouchLayout.Classic :
+            MatchesTouch(TouchLayout.Compact) ? TouchLayout.Compact : TouchLayout.Custom;
+        private bool MatchesTouch(TouchLayout layout)
+        {
+            foreach (var action in ControllerBindingDefaults.Actions)
+            {
+                var current = Get(action);
+                var preset = ControllerBindingDefaults.Get(_profile, action, layout);
+                if (current.Button != preset.Button || current.Hand != preset.Hand)
+                    return false;
+            }
+            return true;
+        }
         internal void Set(ControllerActionId action, ControllerActionBinding binding)
         {
             _slots[action].Button.Value = binding.Button;
@@ -293,13 +427,40 @@ public sealed class ControllerBindings
             return true;
         }
         internal bool CanUndo => _beforeEdit != null && _afterEdit != null && Matches(_afterEdit);
-        internal void RememberEdit(Snapshot before, string label)
+        internal void Commit(Snapshot next, string label)
         {
-            if (Matches(before))
+            if (Matches(next))
                 return; // Saving an unchanged row does not consume Undo.
+            var before = Capture();
+            Write(next, before);
             _beforeEdit = before;
-            _afterEdit = Capture();
+            _afterEdit = next;
             EditLabel = label;
+        }
+        // BepInEx otherwise rewrites the entire file after each changed
+        // button and hand. Publish one complete layout per edit or undo.
+        private void Write(Snapshot next, Snapshot before)
+        {
+            var autoSave = _config.SaveOnConfigSet;
+            _config.SaveOnConfigSet = false;
+            try
+            {
+                Apply(next);
+                if (autoSave)
+                    _config.Save();
+            }
+            catch
+            {
+                Apply(before);
+                throw;
+            }
+            finally { _config.SaveOnConfigSet = autoSave; }
+        }
+        private void Apply(Snapshot snapshot)
+        {
+            foreach (var action in ControllerBindingDefaults.Actions)
+                Set(action, snapshot.Bindings[action]);
+            Values.SelectTargetOnStick.Value = snapshot.SelectOnStick;
         }
         internal bool Undo()
         {
@@ -307,19 +468,17 @@ public sealed class ControllerBindings
             // the edit. Never replace that newer state with a stale snapshot.
             if (!CanUndo)
                 return false;
-            var restore = _beforeEdit!;
+            Write(_beforeEdit!, _afterEdit!);
             _beforeEdit = _afterEdit = null;
             EditLabel = "";
-            foreach (var action in ControllerBindingDefaults.Actions)
-                Set(action, restore.Bindings[action]);
-            Values.SelectTargetOnStick.Value = restore.SelectOnStick;
             return true;
         }
-        internal void Reset()
+        internal void Reset(TouchLayout layout, string label)
         {
+            var defaults = new Snapshot();
             foreach (var action in ControllerBindingDefaults.Actions)
-                Set(action, ControllerBindingDefaults.Get(_profile, action));
-            Values.SelectTargetOnStick.Value = true;
+                defaults.Set(action, ControllerBindingDefaults.Get(_profile, action, layout));
+            Commit(defaults, label);
         }
     }
 }

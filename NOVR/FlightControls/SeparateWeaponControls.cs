@@ -13,13 +13,14 @@ internal static class SeparateWeaponControls
     private static bool Prefix(WeaponManager __instance, List<Unit> ___targetList)
     {
         var actions = ControllerActions.Instance;
-        if (actions == null || !(actions.GunsHeld || actions.WeaponReleaseHeld) ||
+        if (actions == null || !actions.HasCurrentSample || !(actions.GunsHeld || actions.WeaponReleaseHeld) ||
+            GameManager.playerInput == null || GameManager.playerInput.GetButton("Fire") ||
             !GameManager.GetLocalAircraft(out var aircraft) || aircraft.weaponManager != __instance)
             return true;
 
-        // Fire selected weapon is the game's single fire button. Alone it never
-        // reaches this point; pressed together with a split button it still
-        // fires what is selected.
+        // The adapter augments PilotPlayerState only. The direct Rewired
+        // check above therefore preserves simultaneous HOTAS fire. The
+        // optional VR Fire Selected binding can also coexist with split fire.
         var selectedGun = __instance.currentWeaponStation != null && __instance.currentWeaponStation.WeaponInfo.gun;
         if (selectedGun)
             return actions.GunsHeld || actions.FireSelectedHeld;

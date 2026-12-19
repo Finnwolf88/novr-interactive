@@ -119,6 +119,8 @@ namespace UnityEngine
     }
     public sealed class Transform : Component
     {
+        public Vector3 localPosition;
+        public Quaternion localRotation;
         public Transform? parent;
         internal readonly List<Transform> Children = new();
         public void SetParent(Transform value, bool worldPositionStays)
@@ -224,5 +226,32 @@ namespace NOVR.VrCamera
     }
     public sealed class VrCamera : StereoCamera
     {
+    }
+}
+
+namespace UnityEngine
+{
+    public readonly record struct Vector3(float x, float y, float z)
+    {
+        public static Vector3 zero => default;
+    }
+
+    public readonly record struct Quaternion(float x, float y, float z, float w)
+    {
+        public static Quaternion identity => new(0, 0, 0, 1);
+    }
+}
+
+namespace NuclearOption.Effects.VolumetricClouds
+{
+    public sealed class VolumetricCloudCamera : UnityEngine.MonoBehaviour { }
+}
+
+namespace NOVR
+{
+    internal static class NOVRHeadsetData
+    {
+        internal static int Translations, Rotations;
+        internal static void Recenter() { Translations++; Rotations++; }
     }
 }

@@ -17,6 +17,8 @@ internal static class MultiplayerSelectionChecks
         var first = new LobbyInstance(101, "Same name", 0);
         var selected = new LobbyInstance(202, "Same name", 1);
         var panel = new NativeMultiplayerPanel();
+        Check(panel.RefreshReady(false) && !panel.RefreshReady(true) && !panel.RefreshReady(true) &&
+            !panel.RefreshReady(false) && panel.RefreshReady(false), "A live lobby row is stable from pointer down through release");
         panel.Replace(first, selected);
         Check(panel.Selected == 0 && panel.JoinEnabled, "Initial discovery retains the first-row default");
         panel.Select(1);
@@ -46,6 +48,8 @@ internal static class MultiplayerSelectionChecks
         panel.Replace(first, returned);
         Check(panel.Selected == 1 && panel.Title == returned.Name && !panel.JoinEnabled,
             "Returning identity restores its latest details and full-server availability");
+        panel.Join();
+        Check(panel.JoinCalls == 1, "A disabled full-server row cannot dispatch a stale Join callback");
         returned.Full = false;
         panel.Replace(returned, first);
         Check(panel.JoinEnabled, "A later vacancy is reflected without replacing the selection");
@@ -177,6 +181,7 @@ namespace NOVR.VrUi.Native
         private NativeLobbyEntry? _pendingPasswordLobby;
         private readonly InputProbe _joinPasswordInput = new();
         private readonly TextProbe _passwordStatusText = new();
+        internal bool RefreshReady(bool held) => CanRefreshRows(held);
         internal int Selected => _selectedIndex;
         internal int Page => _page;
         internal string Title => _titleText.text;

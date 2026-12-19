@@ -39,9 +39,10 @@ internal sealed class ArmPoseMath
         _transitionProgress = 1;
     }
 
-    internal Vector Bend(bool left, Vector direction, Vector cuff, bool collective, float transitionProgress = 1)
+    internal Vector Bend(bool left, Vector direction, Vector cuff, bool collective, float transitionProgress = 1,
+        float dt = 1f / 90f)
     {
-        if (!direction.Finite || direction.Length < .001f)
+        if (!direction.Finite || !FlightControlMath.IsFinite(direction.Length) || direction.Length < .001f)
         {
             Reset();
             return default;
@@ -50,11 +51,12 @@ internal sealed class ArmPoseMath
         direction = direction.Unit;
         var hint = new Vector(left ? -.35f : .35f, -.5f, -.2f).Unit.OnPlane(direction);
         var previous = _hasBend ? _bend.OnPlane(direction).Unit : default;
-        // The anatomical pole can become parallel to an overhead/backward reach.
-        // Retain its last usable plane there; this does not delay the wrist.
-        if (hint.Length < .15f && previous.Length > .5f)
-            hint = Arc(previous, hint.Unit, Smooth(hint.Length / .15f), direction, left);
-        if (hint.Length < .001f)
+        // Near either shoulder pole, even tiny changes in the wrist position
+        // can reverse the projected hint. A new pose starts with the elbow
+        // behind the wrist there. A live pose retains its previous plane below.
+        var poleDistance = hint.Length;
+        var poleConfidence = Smooth((poleDistance - .045f) / .21f);
+        if (poleConfidence == 0)
             hint = new Vector(0, 0, -1).OnPlane(direction);
         if (hint.Length < .001f)
             hint = new Vector(left ? -1 : 1, 0, 0).OnPlane(direction);
@@ -110,6 +112,24 @@ internal sealed class ArmPoseMath
         else
             _hasTransition = false;
         _transitionProgress = transitionProgress;
+        // Carry the last bend onto the new reach plane. Limit swivel only
+        // after applying the cuff and glove blend so a stationary cuff cannot
+        // repeatedly add rotation to the history at a singularity. The wrist
+        // still follows the controller immediately and ordinary motion is exact.
+        if (previous.Length > .5f && poleDistance < .6f)
+        {
+            var elapsed = FlightControlMath.IsFinite(dt) ? FlightControlMath.Clamp(dt, 0, 1f / 45f) : 0;
+            var maxAngle = 315f * elapsed * poleConfidence * (float)(Math.PI / 180);
+            // Restore the exact analytical solution outside the pole cone,
+            // including the stick and collective's authored grip endpoints.
+            maxAngle += ((float)Math.PI - maxAngle) * Smooth((poleDistance - .4f) / .2f);
+            var cosine = FlightControlMath.Clamp(Vector.Dot(previous, bend), -1, 1);
+            var difference = (float)Math.Acos(cosine);
+            if (maxAngle <= 0)
+                bend = previous;
+            else if (difference > maxAngle)
+                bend = Arc(previous, bend, maxAngle / difference, direction, left);
+        }
         _bend = bend;
         _hasBend = true;
         return bend;
@@ -135,6 +155,24 @@ internal sealed class ArmPoseMath
         _roll = DeltaDegrees(0, _hasRoll ? _roll + (angle - _roll) * confidence : angle);
         _hasRoll = true;
         return SharedRoll(_roll);
+    }
+
+    // Retain both bone lengths and the contact point. An inward or high
+    // elbow can be steered along its reachable circle toward the armrest.
+    // The gradient vanishes gracefully when no correction is possible.
+    internal static Vector ClearTorso(bool left, Vector direction, Vector bend, float along, float height)
+    {
+        if (!direction.Finite || !bend.Finite || !FlightControlMath.IsFinite(along) ||
+            !FlightControlMath.IsFinite(height) || height < .015f) return bend;
+        var elbow = direction * along + bend * height;
+        var side = left ? -1f : 1f;
+        var inward = Smooth((-side * elbow.X - .035f) / .10f);
+        var raised = Smooth((elbow.Y + .015f) / .12f);
+        if (inward == 0 && raised == 0) return bend;
+        var tangent = Vector.Cross(direction, bend).Unit;
+        var towardRest = new Vector(side * inward, -raised, 0);
+        var step = FlightControlMath.Clamp(Vector.Dot(towardRest, tangent), -1f, 1f);
+        return (bend + tangent * (.48f * step * Smooth((height - .015f) / .08f))).Unit;
     }
 
     internal static Vector HingeDorsal(bool left, Vector direction, Vector bend)

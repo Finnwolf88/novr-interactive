@@ -5,6 +5,32 @@ namespace NOVR.VrUi.Native;
 public partial class NativeVrUiRoot
 {
     private bool _nativeActionsSubscribed;
+    private bool _menuAnchorInitialized, _waitingForTrackedAnchor;
+
+    // A new XR session can have a different tracking origin. Observe shutdown
+    // even while a stock dialog owns the UI. Opening the dashboard or briefly
+    // losing tracking within a session must leave a settled menu in place.
+    private void ObserveMenuSession()
+    {
+        if (!UnityEngine.XR.XRSettings.enabled)
+            _waitingForTrackedAnchor = true;
+    }
+
+    private void UpdateMenuAnchor()
+    {
+        if (!_menuAnchorInitialized)
+        {
+            // Give a newly created camera one update to adopt its tracked pose.
+            CaptureMenuAnchor(false);
+            _menuAnchorInitialized = true;
+            _waitingForTrackedAnchor = true;
+        }
+        else if (_waitingForTrackedAnchor && UnityEngine.XR.XRSettings.enabled && MenuPoseReady)
+        {
+            CaptureMenuAnchor(true);
+            _waitingForTrackedAnchor = false;
+        }
+    }
 
     private void SuspendNativePresentation(UtilityWidgetMode utilityMode = UtilityWidgetMode.Hidden)
     {
@@ -34,6 +60,7 @@ public partial class NativeVrUiRoot
 
     private void ReleaseNativePresentation()
     {
+        _menuAnchorInitialized = false;
         _mainCanvasDiscovery.Disable();
         if (_nativeActionsSubscribed)
         {

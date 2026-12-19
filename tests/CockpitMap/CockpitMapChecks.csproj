@@ -8,11 +8,5 @@
     <Compile Include="../../NOVR/VrUi/Shared/BorrowedLayers.cs" Link="BorrowedLayers.cs" />
     <Compile Include="../../NOVR/VrUi/Map/TerrainDetail.cs" Link="TerrainDetail.cs" />
     <Compile Include="../../NOVR/VrUi/Map/CockpitMapNavigation.cs" Link="CockpitMapNavigation.cs" />
-    <Compile Include="../../NOVR/VrUi/Map/CockpitMapInteraction.cs" Link="CockpitMapInteraction.cs" />
-    <Compile Include="../../NOVR/VrUi/Map/CockpitMapInputState.cs" Link="CockpitMapInputState.cs" />
-    <Compile Include="../../NOVR/Input/Gestures/CockpitTouchGate.cs" Link="CockpitTouchGate.cs" />
-    <Compile Include="../../NOVR/Input/ControllerButtonGate.cs" Link="ControllerButtonGate.cs" />
-    <Compile Include="../../NOVR/FlightControls/FlightControlMath.cs" Link="FlightControlMath.cs" />
-    <Compile Include="../../NOVR/Feedback/MapInteractionFeedback.cs" Link="MapInteractionFeedback.cs" />
   </ItemGroup>
 </Project>

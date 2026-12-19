@@ -34,6 +34,7 @@ namespace UnityEngine
     }
 }
 
+#if !NOVR_GAZE_READER_TEST
 namespace UnityEngine.XR.OpenXR
 {
     public enum NovrEyeGazeReadState
@@ -72,6 +73,7 @@ namespace UnityEngine.XR.OpenXR
             pose = _sampledPose;
             return _sampledState;
         }
+        internal static void InvalidateSample() => _frame = -1;
         internal static void Reset()
         {
             Calls = Samples = 0;
@@ -83,3 +85,4 @@ namespace UnityEngine.XR.OpenXR
         }
     }
 }
+#endif

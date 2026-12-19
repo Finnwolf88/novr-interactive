@@ -56,7 +56,7 @@ public partial class NativeSinglePlayerMissionPanel : MonoBehaviour
     public void Initialize(NativeGameActionAdapter actions, RectTransform root)
     {
         _actions = actions;
-        _font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         BuildLayout(root);
     }
 

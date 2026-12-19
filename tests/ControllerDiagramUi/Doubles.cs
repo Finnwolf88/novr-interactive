@@ -206,9 +206,9 @@ namespace NOVR.VrUi.Native
         {
             button.targetGraphic.color = color;
         }
-        internal static void SetNormalColor(UnityEngine.UI.Button button, UnityEngine.Color color)
+        internal static void SetNormalColor(UnityEngine.UI.Button button, UnityEngine.Color color, UnityEngine.Color? disabledColor = null)
         {
-            button.targetGraphic.color = color;
+            button.targetGraphic.color = button.interactable ? color : disabledColor ?? color;
         }
     }
 }
@@ -216,10 +216,13 @@ namespace NOVR.MotionControls
 {
     internal static class TrackedControllers
     {
+        internal static int LeftUnavailable, RightUnavailable;
+        internal static int UnavailableButtons(bool left) => left ? LeftUnavailable : RightUnavailable;
         internal static ControllerHardwareProfile Left, Right; internal static ControllerHardwareProfile Profile(bool left) => left ? Left : Right; internal static ControllerSample LeftSample, RightSample; internal static ControllerSample Read(bool left) => left ? LeftSample : RightSample;
     }
     internal struct ControllerSample
     {
+        internal int UnavailableButtons;
         internal bool Valid, NativeFrame, Primary, Secondary, Top, Outside, StickClick, Menu, Shoulder, PrimaryTouched, SecondaryTouched, TopTouched, OutsideTouched, ThumbstickTouched, TriggerTouched, GripTouched; internal float Trigger, Grip;
     }
     internal sealed class ControllerActions

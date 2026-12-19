@@ -17,7 +17,14 @@ try
     var closes = 0;
     var panel = new ControllerBindingPanel(host.transform, new Font(), () => closes++);
     panel.Refresh();
-    Check(Page("CONTROLLER DIAGRAM").activeInHierarchy, "Shared panel opens directly on a diagram without a cockpit/camera");
+    Check(Page("CONTROLLER BINDINGS").activeInHierarchy && Texts("CONTROLLER BINDINGS").Contains("Steam Frame"),
+        "Native settings opens directly on the active profile without requiring a cockpit");
+    CheckLandingBounds();
+    Click("Restore defaults…");
+    Check(Page("RESTORE BINDINGS").activeInHierarchy, "Frame retains its reset confirmation");
+    Click("Keep my bindings");
+    Click("Visual controller diagram");
+    Check(Page("CONTROLLER DIAGRAM").activeInHierarchy, "Diagram is one press away without a cockpit/camera");
     Check(!Control("Left controller", "Grip").activeInHierarchy && Control("Right controller", "Grip").activeInHierarchy,
         "One physical controller is shown at a time, initially the flight-stick hand");
     Check(Tab(true).activeInHierarchy && Tab(false).activeInHierarchy, "Both physical hand tabs remain visible");
@@ -150,9 +157,7 @@ try
         !GameObject.All.Any(g => Within(g, Page("CONTROLLER BUTTON")) && g.activeInHierarchy && g.Has<Button>()),
         "Grip detail explains its fixed function and offers no rebind actions");
     Click("Bindings");
-    Click("Restore defaults…");
-    Check(Page("RESTORE BINDINGS").activeInHierarchy, "Both hosts retain the shared reset confirmation");
-    Click("Keep my bindings");
+    CheckLayoutReview(true);
     Click("Done");
     Check(closes == 1, "Native Settings host has an explicit Done callback independent of cockpit state");
 
@@ -162,8 +167,19 @@ try
     var viewCloses = 0;
     panel = new ControllerBindingPanel(host.transform, new Font(), () => viewCloses++);
     panel.Refresh();
-    Check(Page("CONTROLLER DIAGRAM").activeInHierarchy, "Cockpit host uses the identical diagram/editor implementation");
+    Check(Page("CONTROLLER BINDINGS").activeInHierarchy, "Cockpit host opens directly on the same binding choices");
+    ModConfiguration.Instance.MotionControls.LeftHanded.Value = false;
+    panel.Refresh();
+    CheckLayoutReview(false);
+    Click("Menu, map & view");
+    Click("Map target cancel\nL · Y");
+    Check(Texts("EDIT BINDING").Any(text => text.Contains("Full map")), "Map target cancel has a full-map context in the action editor");
+    Click("Leave unassigned");
+    Click("Save binding");
+    Check(bindings.Get(ControllerActionId.MapCancel).Button == ControllerButton.None && bindings.TouchPreset == TouchLayout.Custom,
+        "Manually clearing map cancel marks this layout custom");
     Click("Bindings");
+    Click("Undo last change");
     Click("Menu, map & view");
     Click("View menu\nL · Menu");
     Check(Page("EDIT BINDING").activeInHierarchy, "Action-list entry still opens the same editor after refactoring");
@@ -173,6 +189,10 @@ try
     Click("Bindings");
     Click("Undo last change");
     Check(bindings.Get(ControllerActionId.WristMenu).Button == ControllerButton.Menu, "Undo restores View menu after unassignment");
+    CheckUnavailable();
+    CheckStaleReview();
+    CheckCustomLayout();
+    CheckResetFrame();
     Click("Done");
     Check(viewCloses == 1 && closes == 1, "Hosts keep their own navigation and close callbacks");
     Console.WriteLine($"Controller diagram UI checks passed: {checks} assertions (actual shared UI callbacks and BepInEx binding persistence; Unity UI doubles, no rendering).");
@@ -189,6 +209,170 @@ try
         if (button.interactable)
             button.onClick.Invoke();
         panel.Refresh();
+    }
+    void CheckLayoutReview(bool left)
+    {
+        const string classic = "Classic\nSeparate guns", compact = "Compact\nDedicated map";
+        Check(Texts("CONTROLLER BINDINGS").Contains("Touch / Quest · Classic") && !FindButton(classic).interactable && FindButton(compact).interactable,
+            "Landing names and highlights the active Touch layout, with a direct choice of the alternative");
+        CheckLandingBounds();
+        Click(compact);
+        CheckLandingBounds();
+        var details = Texts("TOUCH LAYOUT").ToArray();
+        Check(details.Contains("Touch · Classic → Compact") && details.Any(t => t.Contains("Select guns to strafe")) &&
+            details.Contains("Guns") && details.Contains("Weapon release") && details.Count(t => t == "Unassigned") >= 2 &&
+            details.Contains("Fire selected") && details.Contains("Grip or primary") && details.Contains("Grip only"),
+            "Compact preview covers lost gun and release shortcuts, selected trigger and map orders");
+        Check(details.Contains(left ? "Stick L · X" : "Stick R · A") && details.Contains(left ? "Throttle R · B" : "Throttle L · Y") &&
+            details.Contains(left ? "Stick L · Y" : "Stick R · B"), "Before and after show the actual handedness of map and cancel");
+        Check(bindings.TouchPreset == TouchLayout.Classic, "Review never mutates the active preset");
+        Click("Keep my bindings");
+        Check(bindings.TouchPreset == TouchLayout.Classic, "Cancel leaves the layout untouched");
+        Click(compact);
+        Click("Apply Compact");
+        Check(bindings.TouchPreset == TouchLayout.Compact && !bindings.AllowPrimaryOrder && !FindButton(compact).interactable,
+            "Confirmed Compact commits the complete layout and updates its highlight");
+        Click("Undo last change");
+        Check(bindings.TouchPreset == TouchLayout.Classic && bindings.AllowPrimaryOrder, "One undo restores Classic and the order shortcut");
+        Click(compact);
+        Click("Apply Compact");
+        Click("Visual controller diagram");
+        ClickControl(left ? "Left controller" : "Right controller", "Primary");
+        Check(Texts("CONTROLLER BUTTON").Any(t => t.Contains("Map / respawn · free or gripped")), "Compact map diagram explains the dedicated button");
+        Click("Back");
+        ClickControl(left ? "Left controller" : "Right controller", "Secondary");
+        Check(Texts("CONTROLLER BUTTON").Any(t => t.Contains("Map target cancel · full map only") &&
+            t.Contains("Unselect latest target · gripped")), "Diagram explains both contexts for the same secondary button");
+        Click("Bindings");
+        Click(classic);
+        Check(Texts("TOUCH LAYOUT").Contains("Touch · Compact → Classic") && Texts("TOUCH LAYOUT").Any(t => t.Contains("Let go of the stick")),
+            "Classic has its own reverse preview including the free-hand map tradeoff");
+        Click("Apply Classic");
+        Check(bindings.TouchPreset == TouchLayout.Classic, "Choosing Classic also requires confirmation");
+        Click("Undo last change");
+        Check(bindings.TouchPreset == TouchLayout.Compact, "One undo restores Compact");
+        Click(classic);
+        Click("Apply Classic");
+    }
+
+    void CheckUnavailable()
+    {
+        TrackedControllers.RightUnavailable = 1 << (int)ControllerButton.Primary;
+        TrackedControllers.LeftUnavailable = 1 << (int)ControllerButton.Trigger;
+        panel.Refresh();
+        Check(Texts("CONTROLLER BINDINGS").Any(t => t.Contains("Blocked")), "Missing controller controls raise a repair notice on the landing screen");
+        Click("Compact\nDedicated map");
+        Check(Texts("TOUCH LAYOUT").Contains("R · A missing") && Texts("TOUCH LAYOUT").Contains("L · Trigger missing") &&
+            Texts("TOUCH LAYOUT").Contains("Wheel / air brake"), "Review identifies unavailable inputs, including unchanged essential controls");
+        Click("Keep my bindings");
+        Click("Visual controller diagram");
+        ClickControl("Right controller", "Primary");
+        Check(!Control("Right controller", "Primary").GetComponent<Button>().interactable &&
+            Texts("CONTROLLER DIAGRAM").Contains("Unavailable"), "A missing button is labelled and cannot start an edit in the diagram");
+        Click("Bindings");
+        Click("Weapons & targets");
+        Click("Missile / weapon release\nBlocked · R · A");
+        Check(!FindButton("✓ A").interactable && !FindButton("Save binding").interactable,
+            "An unavailable binding can be reviewed and repaired but not re-saved");
+        TrackedControllers.RightUnavailable = TrackedControllers.LeftUnavailable = 0;
+        panel.Refresh();
+        Check(!Page("EDIT BINDING").activeInHierarchy && bindings.TouchPreset == TouchLayout.Classic &&
+            bindings.ConflictSummary.Length == 0, "Changing capabilities clears stale reviews and restores valid saved inputs");
+        Click("Bindings");
+    }
+
+    void CheckStaleReview()
+    {
+        Click("Compact\nDedicated map");
+        var apply = FindButton("Apply Compact");
+        ModConfiguration.Instance.MotionControls.LeftHanded.Value = true;
+        apply.onClick.Invoke();
+        panel.Refresh();
+        Check(bindings.TouchPreset == TouchLayout.Classic && Page("CONTROLLER BINDINGS").activeInHierarchy,
+            "Hand switch after preview cannot apply the stale layout even before refresh");
+        Click("Compact\nDedicated map");
+        TrackedControllers.Left = ControllerHardwareProfile.Touch;
+        apply.onClick.Invoke();
+        panel.Refresh();
+        Check(bindings.TouchPreset == TouchLayout.Classic && Page("CONTROLLER BINDINGS").activeInHierarchy,
+            "Reconnecting a controller invalidates the pending layout");
+        TrackedControllers.Left = ControllerHardwareProfile.Unknown;
+        panel.Refresh();
+        Click("Visual controller diagram");
+        ClickControl("Right controller", "Primary");
+        Click("Assign · Missile / weapon release");
+        Click("Save binding");
+        var replace = FindButton("Replace assignments");
+        ModConfiguration.Instance.MotionControls.LeftHanded.Value = false;
+        replace.onClick.Invoke();
+        panel.Refresh();
+        Check(bindings.TouchPreset == TouchLayout.Classic && !Page("SHARED BUTTON").activeInHierarchy &&
+            !Page("EDIT BINDING").activeInHierarchy, "Switching hands never replaces an unreviewed assignment");
+        Click("Bindings");
+        Click("Compact\nDedicated map");
+        bindings.Set(ControllerActionId.Gear, new(ControllerButton.Primary, ControllerHandRole.Left));
+        apply.onClick.Invoke();
+        panel.Refresh();
+        Check(bindings.TouchPreset == TouchLayout.Custom && bindings.Get(ControllerActionId.Gear).Button == ControllerButton.Primary &&
+            Texts("CONTROLLER BINDINGS").Any(t => t.Contains("Blocked") && t.Contains("Landing gear") && t.Contains("Countermeasures")),
+            "A concurrent binding change cancels the preview and identifies both conflicting actions");
+        Click("Flight & defense");
+        Check(Texts("FLIGHT & DEFENSE").Any(t => t.Contains("Landing gear") && t.Contains("Blocked")),
+            "Suppressed actions remain discoverable and editable");
+        Click("Bindings");
+    }
+
+    void CheckCustomLayout()
+    {
+        foreach (var action in ControllerBindingDefaults.Actions)
+            bindings.Set(action, new ControllerActionBinding(ControllerButton.Primary, ControllerHandRole.Left));
+        panel.Refresh();
+        var before = ControllerBindingDefaults.Actions.Select(bindings.Get).ToArray();
+        Click("Compact\nDedicated map");
+        CheckLandingBounds();
+        Check(!FindButton("Apply Compact").interactable, "Review all displaced assignments before replacing a large custom layout");
+        FindButton("Apply Compact").onClick.Invoke();
+        Check(bindings.TouchPreset == TouchLayout.Custom, "A premature confirmation cannot apply unseen replacements");
+        var pages = 1;
+        var changes = Texts("TOUCH LAYOUT").ToList();
+        while (FindButton("Next").interactable && pages++ < 5)
+        {
+            Click("Next");
+            CheckLandingBounds();
+            changes.AddRange(Texts("TOUCH LAYOUT"));
+        }
+        Check(pages == 3 && changes.Contains("Landing gear") && changes.Contains("Zoom view") && changes.Contains("Map target cancel") &&
+            changes.Count(t => t == "L · X") == before.Length, "Every displaced custom button appears across the same review page");
+        Click("Apply Compact");
+        Check(bindings.TouchPreset == TouchLayout.Compact, "Layout confirmation clears displaced custom actions together");
+        Click("Undo last change");
+        Check(ControllerBindingDefaults.Actions.Select(bindings.Get).SequenceEqual(before), "One undo restores every prior hand, button and blocked assignment");
+    }
+
+    void CheckResetFrame()
+    {
+        bindings.Profile.Value = ControllerBindingProfile.Frame;
+        bindings.Set(ControllerActionId.Guns, new(ControllerButton.None, ControllerHandRole.Stick));
+        panel.Refresh();
+        Click("Restore defaults…");
+        Click("Restore defaults");
+        Check(bindings.Get(ControllerActionId.Guns).Button == ControllerButton.Trigger && bindings.TouchPreset == TouchLayout.Custom,
+            "Frame-only restore leaves the custom Touch bank intact");
+        Click("Undo last change");
+        Check(bindings.Get(ControllerActionId.Guns).Button == ControllerButton.None, "One-step undo also covers the Frame reset");
+    }
+
+    void CheckLandingBounds()
+    {
+        var root = Page("Visual controller bindings");
+        var visible = GameObject.All.Where(g => Within(g, root) && g.activeInHierarchy &&
+            (g.Has<Button>() || g.Has<Text>() && !g.transform.parent.gameObject.Has<Button>())).ToArray();
+        var rects = visible.Select(g => Bounds(g, root)).ToArray();
+        Check(rects.All(b => b.left >= -260 && b.right <= 260 && b.bottom > -254.5f && b.top <= 206),
+            "Layout summaries, confirm buttons and shared navigation fit both hosts");
+        for (var i = 0; i < rects.Length; i++)
+            for (var j = i + 1; j < rects.Length; j++)
+                Check(Separate(rects[i], rects[j]), "Layout choices and review cells never overlap each other or navigation");
     }
     ControllerDiagramActivityRing Ring(string hand, string control) => GameObject.All.Single(g => Within(g, host) && g.name == control + " live ring" && g.transform.parent.gameObject.name == hand).GetComponent<ControllerDiagramActivityRing>();
     GameObject Tab(bool left) => GameObject.All.Single(g => g.name == (left ? "Left tab" : "Right tab") && Within(g, host));

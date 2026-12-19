@@ -1,6 +1,5 @@
 using HarmonyLib;
 using NOVR.Compatibility;
-using NOVR.VrUi.SpecialBehavior;
 using UnityEngine;
 
 namespace NOVR.MotionControls;
@@ -26,7 +25,6 @@ public sealed partial class MotionFlightController
         get
         {
             if (!FlightActive || !ThrottleHeld || !_throttleHand.Valid || !_throttleHand.HasAxis ||
-                CockpitMapInteraction.ReservesThumbstick(!Settings.LeftHanded.Value) ||
                 _auxiliaryUsesNozzles && _aircraft?.IsAutoHoverEnabled() == true ||
                 !FlightControlMath.IsFinite(_throttleHand.Axis.y) || Mathf.Abs(_throttleHand.Axis.y) < .35f)
                 return 0;

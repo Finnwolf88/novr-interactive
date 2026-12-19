@@ -14,7 +14,7 @@ namespace UnityEngine
     }
     public static class Time
     {
-        public static float unscaledTime;
+        public static float realtimeSinceStartup;
     }
 }
 namespace UnityEngine.XR

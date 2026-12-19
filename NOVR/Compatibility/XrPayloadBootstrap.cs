@@ -67,6 +67,26 @@ internal static class XrPayloadBootstrap
         if (gameDataDir == null || gameDataDir.Length == 0)
             return true;
 
+        // The Linux payload is prepared in an isolated directory before
+        // Vulkan pre-initialization. Never stage Windows DLLs or relaunch here.
+        if (Application.platform == RuntimePlatform.LinuxPlayer)
+        {
+            foreach (var file in new[] { "Plugins/x86_64/libLinuxXR.so", "Plugins/x86_64/libopenxr_loader.so.1",
+                "UnitySubsystems/LinuxXR/UnitySubsystemsManifest.json", "Managed/Unity.XR.Management.dll", "Managed/Unity.XR.OpenXR.dll" })
+            {
+                if (File.Exists(ToNativePath(gameDataDir, file)))
+                    continue;
+                BlockingMessage = "Missing native VR file " + file + ". Restore the Linux test build.";
+                Debug.LogError("[NOVR] " + BlockingMessage);
+                return false;
+            }
+            if (VerifyRuntimeAssemblies(gameDataDir, out var reason))
+                return true;
+            BlockingMessage = reason;
+            Debug.LogError("[NOVR] " + reason);
+            return false;
+        }
+
         var bepInExDir = ResolveBepInExRoot(NOVRPlugin.ModFolderPath);
         var alreadyLoadedManaged = IsAnyOwnedAssemblyLoaded();
         var result = EnsureInstalled(NOVRPlugin.ModFolderPath, gameDataDir, bepInExDir, IntPtr.Size == 8, Debug.Log, alreadyLoadedManaged);
@@ -81,7 +101,7 @@ internal static class XrPayloadBootstrap
                 }
                 return true;
             case XrPayloadBootstrapStatus.RestartRequired:
-                if (!D3D11Startup.WasRetried && TryRelaunchOnce())
+                if (TryRestartOnce(D3D11Startup.WasRetried, TryRelaunchOnce))
                     return false;
                 BlockingMessage = "NOVR installed its VR runtime files into NuclearOption_Data. Close and restart Nuclear Option once to enable VR.";
                 Debug.LogWarning("[NOVR] " + BlockingMessage);
@@ -266,7 +286,7 @@ internal static class XrPayloadBootstrap
             var context = D3D11Startup.CurrentContext(false);
             if (!D3D11Startup.CanRelaunch(context))
                 return false;
-            var arguments = GraphicsStartupProtocol.BuildVrArguments(context.Arguments);
+            var arguments = GraphicsStartupProtocol.BuildVrArguments(context.Arguments, context.ProtonVulkan);
             if (!D3D11Startup.StartReplacement(context, arguments))
                 return false;
             Debug.LogWarning("[NOVR] Installed OpenXR runtime files; restarting once to load VR subsystems.");
@@ -324,6 +344,10 @@ internal static class XrPayloadBootstrap
         return null;
     }
 
+    // Share the single restart budget with renderer selection. A replacement
+    // that still needs native files stops at the manual restart notice.
+    internal static bool TryRestartOnce(bool wasRetried, Func<bool> start) => !wasRetried && start();
+
     internal static XrPayloadBootstrapResult EnsureInstalled(
         string? modFolder,
         string gameDataDir,
@@ -333,19 +357,22 @@ internal static class XrPayloadBootstrap
         bool managedAlreadyLoaded = false)
     {
         var arch = is64Bit ? "x64" : "x86";
+        var copiedNative = PayloadFile.ConsumeNativeStaged();
+        if (copiedNative)
+            log("[NOVR] The preloader staged native OpenXR files after player startup. Restart required for subsystem discovery.");
         var sourceCopyToGame = FindCopyToGameSource(modFolder, bepInExDir, is64Bit);
         if (sourceCopyToGame == null)
         {
             var missing = FindMissingTargetFiles(gameDataDir);
             if (missing.Count == 0)
-                return new XrPayloadBootstrapResult(XrPayloadBootstrapStatus.Ready, null, false, false, false);
+                return new XrPayloadBootstrapResult(copiedNative ? XrPayloadBootstrapStatus.RestartRequired : XrPayloadBootstrapStatus.Ready,
+                    null, copiedNative, false, false);
 
             var message = "NOVR OpenXR runtime files are missing (" + string.Join(", ", missing) +
                           "). If you installed with NOMM, NOMM only copies plugins/NOVR; extract both plugins/NOVR and patchers/NOVR into your BepInEx folder or run NOVR.Installer.";
             return new XrPayloadBootstrapResult(XrPayloadBootstrapStatus.MissingPayload, message, false, false, false);
         }
 
-        var copiedNative = false;
         var copiedManaged = false;
         try
         {

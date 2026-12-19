@@ -23,6 +23,68 @@ internal static class CursorChecks
 
         {
             var s = new CursorScene();
+            OpenXRUtility.IsSessionFocused = false;
+            s.Frame();
+            Check(!s.Cursor.IsControllerPointer && s.Cursor.IsActive, "Desktop fallback before XR focus");
+            OpenXRUtility.IsSessionFocused = true;
+            s.Scene.Right.Valid = false;
+            s.Frame();
+            Check(!s.Cursor.IsControllerPointer, "XR focus alone cannot fabricate a tracked pointer");
+            s.Scene.Right.Valid = true;
+            s.Frame();
+            var laser = s.Laser;
+            Check(s.Cursor.IsControllerPointer && laser.enabled && s.Scene.Slider.Downs == 0,
+                "A newly tracked hand shows a laser without first clicking the desktop cursor away");
+            Check(laser.gameObject.layer == LayerHelper.GetVrUiLayer() && laser.sharedMaterial != null &&
+                  laser.useWorldSpace && laser.Positions[0] == s.Scene.Right.AimPosition &&
+                  laser.Positions[1] == s.Cursor.CursorPosition &&
+                  Vector3.Distance(laser.Positions[1], s.Scene.Slider.transform.position) < .001f,
+                "Laser follows the tracked controller and ends on the same world surface as the cursor");
+            Check(s.CursorCanvas.worldCamera == s.Scene.Camera && s.CursorCanvas.overrideSorting &&
+                  s.CursorCanvas.sortingOrder == short.MaxValue && s.CursorCanvas.transform.rotation.Equals(s.Scene.Camera.transform.rotation),
+                "Marker faces the UI camera on the frontmost world-space canvas");
+            float nearWidth = laser.endWidth;
+            s.Scene.Aim(false, new(1, 0, 1));
+            s.Frame();
+            Check(nearWidth >= .0015f && laser.endWidth > nearWidth && laser.endWidth <= .005f,
+                "Laser tip widens for distant targets and stays bounded");
+            var replacement = new GameObject("new UI camera").AddComponent<Camera>();
+            APIBus.CockpitHudCamera = replacement;
+            s.Frame();
+            Check(s.CursorCanvas.worldCamera == replacement, "Marker follows a replaced UI camera");
+            s.Scene.Right.Valid = false;
+            s.Frame();
+            Check(!laser.enabled, "Tracking loss hides the previous beam");
+            s.Scene.Right.Valid = true;
+            s.Frame(1);
+            Check(laser.enabled && !s.Cursor.PrimaryPressed && !s.Cursor.PrimaryHeld,
+                "Tracking return restores visibility without firing a held trigger");
+        }
+
+        {
+            var s = new CursorScene();
+            s.Frame();
+            s.Mouse.delta.Value = new(4, 0);
+            s.Frame();
+            Check(!s.Cursor.IsControllerPointer && !s.Laser.enabled, "Desktop motion has a usable aiming window");
+            for (int i = 0; i < 90; i++)
+            {
+                if (i % 25 == 0)
+                    s.Mouse.delta.Value = new(4, 0);
+                s.Frame();
+                Check(!s.Cursor.IsControllerPointer, "Ongoing movement keeps the mouse active");
+            }
+            for (int i = 0; i < 60; i++) s.Frame();
+            Check(s.Cursor.IsControllerPointer && s.Laser.enabled && s.Scene.Slider.Downs == 0 &&
+                  s.VirtualMouse.State.position.x < 0, "Stray movement does not hide the controller ray indefinitely");
+            s.Mouse.delta.Value = new(3, 0);
+            s.Frame(1);
+            Check(s.Cursor.IsControllerPointer && s.Cursor.PrimaryPressed && s.Scene.Slider.Downs == 1,
+                "A fresh trigger wins against simultaneous mouse motion");
+        }
+
+        {
+            var s = new CursorScene();
             s.Frame();
             Check(s.Cursor.IsControllerPointer, "Idle initial VR pointer retains the default controller");
             s.MouseDown();
@@ -252,6 +314,10 @@ internal sealed class CursorScene
     internal readonly Mouse Mouse = new();
     internal VirtualMouseBindingOwnership Lease => VirtualMouseBindingOwnership.Instances.Last();
     internal Mouse VirtualMouse => InputSystem.devices.OfType<Mouse>().Single(m => m != Mouse);
+    internal LineRenderer Laser => Field<LineRenderer>("_laser");
+    internal Canvas CursorCanvas => Field<Canvas>("_cursorCanvas");
+    private T Field<T>(string name) =>
+        (T)typeof(VrUiCursor).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Cursor)!;
 
     internal CursorScene()
     {

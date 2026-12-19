@@ -16,6 +16,8 @@ public sealed partial class MotionFlightController : MonoBehaviour
         get; private set;
     }
     private readonly FlightGrip _stickGrip = new();
+    private readonly StickTranslation _stickTranslation = new();
+    private readonly StickRotationGuard _stickRotation = new();
     private readonly FlightGrip _throttleGrip = new();
     private readonly StickLimitFeedback _stickLimitFeedback = new();
     private readonly StickMotionFeedback _stickMotionFeedback = new();
@@ -27,15 +29,16 @@ public sealed partial class MotionFlightController : MonoBehaviour
     private Aircraft? _throttleCommandAircraft;
     private float _throttleCommand;
     private Quaternion _neutralStick;
+    private Quaternion _stickPose = Quaternion.identity;
     private float _throttleStartPosition;
     private float _throttleStartValue;
-    private float _milPower = 1f, _afterburnerStart = 1f;
+    private float _milPower = 1f;
     private float _nextMilCheck;
-    private int _throttleZone;
-    private float _nextThrottlePulse;
+    private readonly ThrottleDetentFeedback _detentFeedback = new();
     private bool MilDetent => Settings.MilDetent.Value && !LiftCollective && _milPower < 1f;
     private Vector3 _lastCalibrationPosition;
     private Vector3 _lastTranslationAnchor;
+    private Vector3 _lastSeatOffset;
     private Quaternion _lastCalibrationRotation;
     private bool _ready;
     private float _placementTime = -1f;
@@ -70,8 +73,8 @@ public sealed partial class MotionFlightController : MonoBehaviour
     }
     internal bool StickHeld => _ready && _stickGrip.Held;
     internal bool ThrottleHeld => _ready && _throttleGrip.Held;
-    // Render-only attachment: flight input still reads the real controller pose.
-    internal bool TryGetHeldHandPose(bool left, out Pose pose, out bool stick, out bool collective)
+    // Render-only socket relative to the same tracking root as both hands.
+    internal bool TryGetTrackingGripPose(bool left, out Pose pose, out bool stick, out bool collective)
     {
         pose = default;
         stick = left == Settings.LeftHanded.Value;
@@ -81,14 +84,14 @@ public sealed partial class MotionFlightController : MonoBehaviour
         {
             stick = editing == CockpitLayout.Element.Stick;
             collective = !stick && LiftCollective;
-            pose = _visuals.GripPose(stick);
+            pose = _visuals.TrackingGripPose(stick);
             return true;
         }
         if (CockpitHudWidgets.Editing)
             return false;
         if (!FlightActive || _visuals == null || !(stick ? StickHeld : ThrottleHeld))
             return false;
-        pose = _visuals.GripPose(stick);
+        pose = _visuals.TrackingGripPose(stick);
         return true;
     }
     private float CommandTravel => MilDetent ? ThrottleDetent.CommandTravel(Settings.ThrottleTravel.Value) : Settings.ThrottleTravel.Value;
@@ -104,8 +107,7 @@ public sealed partial class MotionFlightController : MonoBehaviour
     {
         get; private set;
     }
-    internal bool HasYaw => Settings.TwistYaw.Value || Settings.ThumbstickYaw.Value && _stickHand.HasAxis &&
-        !CockpitMapInteraction.ReservesThumbstick(Settings.LeftHanded.Value);
+    internal bool HasYaw => Settings.TwistYaw.Value || Settings.ThumbstickYaw.Value && _stickHand.HasAxis;
     internal float Throttle
     {
         get; private set;
@@ -169,16 +171,12 @@ public sealed partial class MotionFlightController : MonoBehaviour
             return;
         var flightHover = !VrUi.WristMenu.IsOpen && !CockpitHudWidgets.Editing && !CockpitLayout.Active;
         _visuals.Update(StickPosition, ThrottlePosition, Settings.ThrottleTravel.Value,
-            Settings.StickAngle.Value, Pitch, Roll, Throttle, StickHeld, ThrottleHeld,
+            _stickPose, ThrottleOffset, StickHeld, ThrottleHeld,
             CockpitLayout.Active ? CockpitLayout.Hovered(CockpitLayout.Element.Stick) :
                 flightHover && !NativeHandOptionWheel.OwnsHand(Settings.LeftHanded.Value) && IsNearStick(),
             CockpitLayout.Active ? CockpitLayout.Hovered(CockpitLayout.Element.Throttle) :
                 flightHover && !NativeHandOptionWheel.OwnsHand(!Settings.LeftHanded.Value) && IsNearThrottle(), _stickHand.Valid, _stickHand.Position,
-            _throttleHand.Valid, _throttleHand.Position, _stickGrip.Latched, _throttleGrip.Latched,
-            Settings.StickTapGrip.Value, Settings.ThrottleTapGrip.Value, _aircraft != null && _aircraft.GetInputs().brake > .05f,
-            _aircraft?.IsAutoHoverEnabled() == true ? "HOVER INPUT" :
-                _aircraft?.GetAircraftParameters().takeoffDistance == 0 ? "COLLECTIVE" : "THROTTLE", LiftCollective,
-            Yaw * Settings.YawAngle.Value, MilDetent ? _milPower : -1f, _afterburnerStart);
+            _throttleHand.Valid, _throttleHand.Position, LiftCollective);
     }
 
     // Capture the pilot's command before native hover/flight filters turn it
@@ -232,7 +230,7 @@ public sealed partial class MotionFlightController : MonoBehaviour
             _visuals?.Dispose();
             _visuals = null;
             _aircraft = aircraft;
-            _milPower = MilitaryPower.Find(aircraft, out _afterburnerStart);
+            _milPower = MilitaryPower.Find(aircraft);
             _nextMilCheck = Time.unscaledTime + 1f;
             ConfigureAuxiliaryControls(aircraft);
             try
@@ -258,17 +256,19 @@ public sealed partial class MotionFlightController : MonoBehaviour
         if (!_throttleGrip.Held && Time.unscaledTime >= _nextMilCheck)
         {
             _nextMilCheck = Time.unscaledTime + 2f;
-            _milPower = MilitaryPower.Find(aircraft, out _afterburnerStart);
+            _milPower = MilitaryPower.Find(aircraft);
         }
 
         // NOVR's headset recentering changes the mapping from tracked hands into the cockpit.
         if (_lastCalibrationPosition != NOVRHeadsetData.TranslationCalibrationOffset ||
             _lastTranslationAnchor != NOVRHeadsetData.TranslationAnchor ||
+            _lastSeatOffset != CockpitProfiles.SeatOffset ||
             _lastCalibrationRotation != NOVRHeadsetData.RotationCalibrationOffset)
         {
             ResetGrips();
             _lastCalibrationPosition = NOVRHeadsetData.TranslationCalibrationOffset;
             _lastTranslationAnchor = NOVRHeadsetData.TranslationAnchor;
+            _lastSeatOffset = CockpitProfiles.SeatOffset;
             _lastCalibrationRotation = NOVRHeadsetData.RotationCalibrationOffset;
         }
 
@@ -294,90 +294,98 @@ public sealed partial class MotionFlightController : MonoBehaviour
             return;
         }
 
+        // Sample() runs in both physics and render callbacks. Use one clock
+        // for feedback so switching between them cannot restart a pulse.
+        var now = Time.realtimeSinceStartup;
         var stickWasHeld = _stickGrip.Held;
+        // Capture neutral before accepting the squeeze. TrackedControllers has
+        // already mapped both hands to the calibrated seat frame.
+        var continuous = _stickTranslation.TrySample(_stickHand.Position.x, _stickHand.Position.z,
+            stickWasHeld && Settings.StickTranslationAssist.Value, out var lateral, out var forward);
+        var rotationStable = _stickRotation.TrySample(_stickHand.Rotation, stickWasHeld, now,
+            Time.frameCount, out var stickRotation);
+        var stickAvailable = _stickHand.Valid && continuous && rotationStable &&
+            !NativeHandOptionWheel.OwnsHand(Settings.LeftHanded.Value);
+        var throttleAvailable = _throttleHand.Valid && !NativeHandOptionWheel.OwnsHand(!Settings.LeftHanded.Value);
         // The hand menu owns only its free hand; the opposite handle keeps flying.
-        _stickGrip.Update(_stickHand.Valid && !NativeHandOptionWheel.OwnsHand(Settings.LeftHanded.Value), _stickHand.Grip,
+        _stickGrip.Update(stickAvailable, _stickHand.Grip,
             IsNearStick(), Settings.StickTapGrip.Value,
-            Time.realtimeSinceStartup, Vector3.Distance(_stickHand.Position, StickPosition) <= Mathf.Max(.4f, Settings.GrabRadius.Value * 2));
+            now, Vector3.Distance(_stickHand.Position, StickPosition) <= Mathf.Max(.4f, Settings.GrabRadius.Value * 2));
         if (_stickGrip.Held && !stickWasHeld)
         {
-            _neutralStick = _stickHand.Rotation;
+            _neutralStick = stickRotation;
             Pulse(_stickHand.Device);
         }
 
-        if (stickWasHeld && !_stickGrip.Held && _stickHand.Valid)
-            InteractionHaptics.Pulse(_stickHand.Device, .12f, .02f, InteractionCue.Release);
-        if (_stickReachFeedback.Update(_stickHand.Valid && !NativeHandOptionWheel.OwnsHand(Settings.LeftHanded.Value),
-                _stickGrip.Held, Vector3.Distance(_stickHand.Position, StickPosition), Settings.GrabRadius.Value, Time.unscaledTime))
-            InteractionHaptics.PulseOnly(_stickHand.Device, .22f, .035f);
+        if (stickWasHeld && !_stickGrip.Held && stickAvailable && FlightControlMath.IsFinite(_stickHand.Grip))
+            InteractionHaptics.Pulse(_stickHand.Device, InteractionCue.Release);
+        if (_stickReachFeedback.Update(stickAvailable,
+                _stickGrip.Held, Vector3.Distance(_stickHand.Position, StickPosition), Settings.GrabRadius.Value, now))
+            InteractionHaptics.Reach(_stickHand.Device);
 
         Pitch = Roll = Yaw = 0f;
+        _stickPose = Quaternion.identity;
         var stickTwist = 0f;
         var pitchDegrees = 0f;
         var rollDegrees = 0f;
         if (_stickGrip.Held)
         {
             // Relative rotation in cockpit axes, independent of the controller's grip orientation.
-            var relative = _stickHand.Rotation * Quaternion.Inverse(_neutralStick);
+            var relative = stickRotation * Quaternion.Inverse(_neutralStick);
             var tilt = relative * Vector3.up;
-            pitchDegrees = Mathf.Atan2(tilt.z, tilt.y) * Mathf.Rad2Deg;
-            rollDegrees = Mathf.Atan2(tilt.x, tilt.y) * Mathf.Rad2Deg;
-            (Pitch, Roll) = FlightControlMath.Stick(tilt.x, tilt.y, tilt.z, Settings.StickAngle.Value,
-                Settings.Deadzone.Value, Settings.ResponseExponent.Value);
+            (Pitch, Roll, pitchDegrees, rollDegrees) = FlightControlMath.SampleStick(tilt.x, tilt.y, tilt.z,
+                Settings.StickAngle.Value, Settings.Deadzone.Value, Settings.ResponseExponent.Value, lateral, forward,
+                Settings.RollCenterSensitivity.Value);
             stickTwist = Settings.TwistYaw.Value ? FlightControlMath.StickTwist(relative.y, relative.w,
                 Settings.YawAngle.Value, Settings.YawDeadzone.Value, Settings.ResponseExponent.Value) : 0f;
-            var thumb = Settings.ThumbstickYaw.Value && _stickHand.HasAxis && !CockpitMapInteraction.ReservesThumbstick(Settings.LeftHanded.Value)
+            var thumb = Settings.ThumbstickYaw.Value && _stickHand.HasAxis
                 ? FlightControlMath.Axis(_stickHand.Axis.x, 0.12f, 1f) : 0f;
             Yaw = Mathf.Clamp(stickTwist + thumb, -1f, 1f);
+            _stickPose = StickPose.Rotation(pitchDegrees, rollDegrees, Yaw * Settings.YawAngle.Value);
         }
         var limitPulse = _stickLimitFeedback.Update(_stickGrip.Held && _stickHand.Valid,
-            Pitch, Roll, stickTwist, Time.unscaledTime, Time.frameCount);
+            Pitch, Roll, stickTwist, now, Time.frameCount);
         var motionPulse = _stickMotionFeedback.Update(_stickGrip.Held && _stickHand.Valid,
             pitchDegrees, rollDegrees, Mathf.Max(Mathf.Abs(Pitch), Mathf.Max(Mathf.Abs(Roll), Mathf.Abs(stickTwist))),
-            Time.unscaledTime, Time.frameCount);
+            now, Time.frameCount);
         if (limitPulse.strength > 0f)
             InteractionHaptics.PulseOnly(_stickHand.Device, limitPulse.strength, limitPulse.seconds);
         else if (motionPulse.strength > 0f)
             InteractionHaptics.PulseMotion(_stickHand.Device, motionPulse.strength, motionPulse.seconds);
 
         var throttleWasHeld = _throttleGrip.Held;
-        _throttleGrip.Update(_throttleHand.Valid && !NativeHandOptionWheel.OwnsHand(!Settings.LeftHanded.Value), _throttleHand.Grip,
+        _throttleGrip.Update(throttleAvailable, _throttleHand.Grip,
             IsNearThrottle(), Settings.ThrottleTapGrip.Value,
-            Time.realtimeSinceStartup, Vector3.Distance(_throttleHand.Position,
+            now, Vector3.Distance(_throttleHand.Position,
                 ThrottlePosition + ThrottleOffset) <= Mathf.Max(.4f, Settings.GrabRadius.Value * 2));
         if (_throttleGrip.Held && !throttleWasHeld)
         {
             _throttleStartPosition = ThrottleHandPosition;
             _throttleStartValue = MilDetent ? ThrottleDetent.Input(Throttle, _milPower,
                 ThrottleDetent.TravelMeters / CommandTravel) : Throttle;
-            _throttleZone = Throttle <= 0 ? -2 : Throttle >= 1 ? 2 : MilDetent && Throttle == _milPower ? 0 : MilDetent && Throttle > _milPower ? 1 : -1;
             Pulse(_throttleHand.Device);
         }
-        if (throttleWasHeld && !_throttleGrip.Held && _throttleHand.Valid)
-            InteractionHaptics.Pulse(_throttleHand.Device, .12f, .02f, InteractionCue.Release);
-        if (_throttleReachFeedback.Update(_throttleHand.Valid && !NativeHandOptionWheel.OwnsHand(!Settings.LeftHanded.Value),
+        if (throttleWasHeld && !_throttleGrip.Held && throttleAvailable && FlightControlMath.IsFinite(_throttleHand.Grip))
+            InteractionHaptics.Pulse(_throttleHand.Device, InteractionCue.Release);
+        if (_throttleReachFeedback.Update(throttleAvailable,
                 _throttleGrip.Held, Vector3.Distance(_throttleHand.Position, ThrottlePosition + ThrottleOffset),
-                Settings.GrabRadius.Value, Time.unscaledTime))
-            InteractionHaptics.PulseOnly(_throttleHand.Device, .22f, .035f);
+                Settings.GrabRadius.Value, now))
+            InteractionHaptics.Reach(_throttleHand.Device);
         if (_throttleGrip.Held)
         {
             var input = _throttleStartValue + (ThrottleHandPosition - _throttleStartPosition) / CommandTravel;
             Throttle = MilDetent ? ThrottleDetent.Output(input, _milPower, ThrottleDetent.TravelMeters / CommandTravel)
                 : Mathf.Clamp01(input);
-            var zone = Throttle <= 0 ? -2 : Throttle >= 1 ? 2 : MilDetent && Throttle == _milPower ? 0 : MilDetent && Throttle > _milPower ? 1 : -1;
-            if (zone != _throttleZone && (zone == 0 || zone == 1 || zone == -2 || zone == 2) && Time.unscaledTime >= _nextThrottlePulse)
-            {
-                if (zone == 0 || zone == 1)
-                    InteractionHaptics.Pulse(_throttleHand.Device, InteractionCue.Detent);
-                else
-                    InteractionHaptics.Pulse(_throttleHand.Device, .3f, .045f, InteractionCue.Detent);
-                _nextThrottlePulse = Time.unscaledTime + .12f;
-            }
-            _throttleZone = zone;
         }
+        var detent = _detentFeedback.Update(_throttleGrip.Held && _throttleHand.Valid,
+            Throttle, MilDetent ? _milPower : 1f, now);
+        if (detent == ThrottleCue.Military)
+            InteractionHaptics.Pulse(_throttleHand.Device, InteractionCue.Detent);
+        else if (detent == ThrottleCue.EndStop)
+            InteractionHaptics.Pulse(_throttleHand.Device, .3f, .045f, InteractionCue.Detent);
         // After the detent and end-stop cues above, so a tick in the same frame
         // gives way to them.
-        var slide = _throttleSlideFeedback.Update(_throttleGrip.Held && _throttleHand.Valid, Throttle, Time.unscaledTime);
+        var slide = _throttleSlideFeedback.Update(_throttleGrip.Held && _throttleHand.Valid, Throttle, now);
         if (slide.Priority)
             InteractionHaptics.PulseOnly(_throttleHand.Device, slide.Strength, slide.Seconds);
         else if (slide.Strength > 0f)
@@ -496,10 +504,12 @@ public sealed partial class MotionFlightController : MonoBehaviour
         _throttleGrip.Reset();
         _stickLimitFeedback.Reset();
         _stickMotionFeedback.Reset();
-        _stickReachFeedback.Reset();
-        _throttleReachFeedback.Reset();
+        _stickReachFeedback.Reset(requireExit: true);
+        _throttleReachFeedback.Reset(requireExit: true);
+        _detentFeedback.Reset();
         _throttleSlideFeedback.Reset();
         Pitch = Roll = Yaw = 0f;
+        _stickPose = Quaternion.identity;
     }
 
     private void Suspend()
@@ -520,6 +530,6 @@ public sealed partial class MotionFlightController : MonoBehaviour
             Instance = null;
     }
 
-    private static void Pulse(UnityEngine.XR.InputDevice device) => InteractionHaptics.Pulse(device, cue: InteractionCue.Grab);
+    private static void Pulse(UnityEngine.XR.InputDevice device) => InteractionHaptics.Pulse(device, InteractionCue.Grab);
 
 }

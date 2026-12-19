@@ -34,20 +34,18 @@ public class CameraCockpitStatePatch
         [HarmonyPriority(Priority.Last)]
         private static void Postfix(CameraCockpitState __instance, CameraStateManager cam)
         {
-            if (!UnityEngine.XR.XRSettings.enabled)
+            if (cam == null || cam.currentState != __instance)
                 return;
-            PanView(__instance) = 0.0f;
-            TiltView(__instance) = 0.0f;
-            if (GameManager.playerInput != null && GameManager.playerInput.GetButtonDown("Center"))
-                FovAdjustment(__instance) = 0.0f;
-            if (FovAdjustment(__instance) > 0.0f)
-                FovAdjustment(__instance) = 0.0f;
-            if (cam != null)
-            {
-                cam.transform.localRotation = Quaternion.identity;
-                var targetFov = Mathf.Clamp(cam.desiredFOV + FovAdjustment(__instance), 20.0f, 120.0f);
-                VrCameraZoom.RecordNativeCockpitFov(PlayerSettings.defaultFoV, targetFov);
-            }
+            var center = GameManager.flightControlsEnabled && GameManager.playerInput != null &&
+                         GameManager.playerInput.GetButtonDown("Center");
+            if (!VrCockpitPose.Apply(cam, center))
+                return;
+            PanView(__instance) = 0f;
+            TiltView(__instance) = 0f;
+            if (center || FovAdjustment(__instance) > 0f)
+                FovAdjustment(__instance) = 0f;
+            var targetFov = Mathf.Clamp(cam.desiredFOV + FovAdjustment(__instance), 20f, 120f);
+            VrCameraZoom.RecordNativeCockpitFov(PlayerSettings.defaultFoV, targetFov);
         }
     }
 }

@@ -6,15 +6,13 @@ using NOVR.VrUi;
 using NOVR.VrUi.SpecialBehavior;
 using UnityEngine;
 
-internal static class ActionChecks
+internal static partial class ActionChecks
 {
     private enum Delivery
     {
         Held, Released, Queued, ClearAll
     }
-    // The game's default delays: a tap is released within ClickDelay, a hold
-    // acts once it has lasted PressDelay.
-    private const float ClickDelay = .25f, PressDelay = .15f;
+    private const float PressDelay = .15f;
     private static readonly (ControllerActionId binding, NativeControllerAction native, Delivery delivery, bool combat)[] Actions =
     {
         (ControllerActionId.Brake, NativeControllerAction.Brake, Delivery.Held, false),
@@ -48,7 +46,7 @@ internal static class ActionChecks
                         f.Tick(true);
                         var held = f.Actions.Held(entry.native);
                         f.Tick(false);
-                        var released = f.Actions.Released(entry.native, 0, ClickDelay);
+                        var released = f.Actions.Released(entry.native);
                         var all = f.Hud.AllCleared;
                         f.Tick(false);
                         var observed = entry.delivery switch
@@ -62,7 +60,30 @@ internal static class ActionChecks
                             $"{profile} {(left ? "left" : "right")} {entry.binding}: combat={enabled} preserves its action contract");
                     }
 
-        foreach (var context in new[] { "grip", "flight", "menu", "wheel", "map", "tracking", "layout" })
+        // Physical left Gear and stick-relative weapon release collide only
+        // after mirroring. Neither the held nor the queued edge may escape.
+        var collision = Start(ControllerActionId.Gear, true, ControllerBindingProfile.Touch, left: true);
+        collision.Bindings.ResetProfile();
+        ModConfiguration.Instance.MotionControls.LeftHanded.Value = false;
+        check(collision.Bindings.TryApplyEdit(ControllerActionId.Gear, new(ControllerButton.Primary, ControllerHandRole.Left), true),
+            "Left X is a valid physical Gear assignment with the stick on the right");
+        collision.Tick(false);
+        ModConfiguration.Instance.MotionControls.LeftHanded.Value = true;
+        collision.Tick(false);
+        collision.Tick(true);
+        check(!collision.Actions.WeaponReleaseHeld, "An ambiguous button cannot launch a weapon after mirroring");
+        collision.Tick(false);
+        collision.Tick(false);
+        check(!collision.Actions.Queued(NativeControllerAction.Gear), "Releasing that button cannot queue Gear");
+        collision.Tick(true);
+        check(collision.Bindings.UndoEdit(), "Resolving the collision restores the previous layout");
+        collision.Tick(true);
+        check(!collision.Actions.WeaponReleaseHeld, "Restoring a layout while pressed cannot fire a weapon");
+        collision.Tick(false);
+        collision.Tick(true);
+        check(collision.Actions.WeaponReleaseHeld, "A deliberate press after restoration works normally");
+
+        foreach (var context in new[] { "grip", "flight", "menu", "wheel", "tracking", "layout" })
         {
             var f = Start(ControllerActionId.Gear);
             f.Tick(false);
@@ -82,9 +103,6 @@ internal static class ActionChecks
                         break;
                     case "wheel":
                         NativeHandOptionWheel.IsOpen = !available;
-                        break;
-                    case "map":
-                        CockpitMapInteraction.Reserved = !available;
                         break;
                     case "tracking":
                         f.Valid = available;
@@ -106,6 +124,38 @@ internal static class ActionChecks
             f.Tick(false);
             f.Tick(false);
             check(f.Actions.Queued(NativeControllerAction.Gear), context + " recovery accepts the next deliberate action");
+        }
+
+        // A visible cockpit map must leave the normal stick click available
+        // for the head-directed target cue and the game's Select gesture.
+        foreach (var profile in new[] { ControllerBindingProfile.Frame, ControllerBindingProfile.Touch })
+        foreach (var leftHanded in new[] { false, true })
+        {
+            var f = Start(ControllerActionId.SelectTarget, true, profile, leftHanded);
+            f.Bindings.ResetProfile();
+            var map = SceneSingleton<DynamicMap>.i = new();
+            var player = GameManager.playerInput;
+            f.TickStickClick(false);
+            f.TickStickClick(true);
+            check(f.Actions.TargetSelecting && !LocalActionInput.Up(player, "Select"),
+                "Gripped stick click engages the head-directed targeting cue while flying");
+            Time.unscaledTime = .08f;
+            f.TickStickClick(false);
+            check(!f.Actions.TargetSelecting && LocalActionInput.Up(player, "Select"),
+                "Quick stick click selects under the gaze cue on release");
+            Time.unscaledTime = 1f;
+            f.TickStickClick(true);
+            Time.unscaledTime = 1.2f;
+            f.TickStickClick(true);
+            check(LocalActionInput.TimedDown(player, "Select", PressDelay),
+                "Holding the stick click reaches native group selection");
+            f.TickStickClick(false);
+            check(!LocalActionInput.Up(player, "Select") && !DynamicMap.mapMaximized && map.Opens == 0,
+                "Releasing a group selection leaves the map closed and avoids a second selection");
+            MotionFlightController.Instance.StickHeld = false;
+            f.TickStickClick(true);
+            f.TickStickClick(false);
+            check(!LocalActionInput.Up(player, "Select"), "Free hand keeps its wheel click without targeting");
         }
 
         var disabled = Start(ControllerActionId.Gear);
@@ -467,6 +517,7 @@ internal static class ActionChecks
             }
         }
         check(ControllerBindingDefaults.ActionLabel(ControllerActionId.ZoomView) == "Zoom view", "Zoom view has a plain label");
+        NativeInputChecks(check, action => Start(action, true));
         TapHoldChecks(check, (action, combat, profile, left) => Start(action, combat, profile, left));
     }
 
@@ -511,7 +562,7 @@ internal static class ActionChecks
                 fire.Tick(false); fire.Tick(true);
                 check(!fire.Actions.Held(NativeControllerAction.Fire), label + "it is a combat control like the others");
 
-                // Select: tap, hold, and the overlap the game itself has.
+                // Select and Cancel can fire only one of tap and hold.
                 foreach (var (action, native) in new[] { (ControllerActionId.SelectTarget, NativeControllerAction.Select),
                              (ControllerActionId.UnlockTarget, NativeControllerAction.Cancel) })
                 {
@@ -519,13 +570,13 @@ internal static class ActionChecks
                     var f = start(action, true, profile, leftHanded);
                     f.Tick(false);
                     f.Tick(true, 0f);
-                    check(!f.Actions.HoldReached(native, PressDelay) && !f.Actions.Released(native, 0, ClickDelay), name + "a fresh press is neither a tap nor a hold yet");
+                    check(!f.Actions.HoldReached(native, PressDelay) && !f.Actions.Released(native), name + "a fresh press is neither a tap nor a hold yet");
                     f.Tick(true, .1f);
                     check(!f.Actions.HoldReached(native, PressDelay), name + "a press shorter than the press delay is not a hold");
                     f.Tick(false, .12f);
-                    check(f.Actions.Released(native, 0, ClickDelay) && !f.Actions.HoldReached(native, PressDelay), name + "a quick release is a tap");
+                    check(f.Actions.Released(native) && !f.Actions.HoldReached(native, PressDelay), name + "a quick release is a tap");
                     f.Tick(false, .13f);
-                    check(!f.Actions.Released(native, 0, ClickDelay), name + "a tap is reported for one frame only");
+                    check(!f.Actions.Released(native), name + "a tap is reported for one frame only");
 
                     f.Tick(true, 1f);
                     f.Tick(true, 1.14f);
@@ -536,16 +587,13 @@ internal static class ActionChecks
                     f.Tick(true, 1.5f);
                     check(!f.Actions.HoldReached(native, PressDelay), name + "a continuing hold acts once");
                     f.Tick(false, 1.6f);
-                    check(!f.Actions.Released(native, 0, ClickDelay), name + "releasing a long hold is not also a tap");
-                    check(f.Actions.Released(native, 0, 0) && f.Actions.Released(native), name + "a zero expiry never expires, as in the game's input library");
-                    check(!f.Actions.Released(native, 1f, 0), name + "a minimum hold time is honoured");
-
-                    // The game's defaults overlap: 0.15 s to hold, 0.25 s to tap.
+                    check(!f.Actions.Released(native), name + "releasing a long hold is not also a tap");
+                    // Releases after a hold previously generated a second action.
                     f.Tick(true, 2f);
                     f.Tick(true, 2.2f);
                     var hold = f.Actions.HoldReached(native, PressDelay);
                     f.Tick(false, 2.22f);
-                    check(hold && f.Actions.Released(native, 0, ClickDelay), name + "a press between the two delays is both, exactly as on a keyboard");
+                    check(hold && !f.Actions.Released(native), name + "a release after hold must not act twice");
 
                     // A press the gate cancels is neither.
                     foreach (var cancel in new[] { "grip", "tracking", "menu", "editing" })
@@ -557,7 +605,7 @@ internal static class ActionChecks
                         if (cancel == "menu") WristMenu.IsOpen = true;
                         if (cancel == "editing") CockpitHudWidgets.Editing = true;
                         f.Tick(true, 3.05f);
-                        var tapped = f.Actions.Released(native, 0, ClickDelay);
+                        var tapped = f.Actions.Released(native);
                         MotionFlightController.Instance.StickHeld = true;
                         f.Valid = true;
                         WristMenu.IsOpen = CockpitHudWidgets.Editing = false;
@@ -565,9 +613,9 @@ internal static class ActionChecks
                         check(!tapped && !f.Actions.HoldReached(native, PressDelay) && !f.Actions.HoldReached(native, 0f),
                             name + "a press cancelled by " + cancel + " is not a tap, and holding through it is not a hold");
                         f.Tick(false, 3.45f);
-                        check(!f.Actions.Released(native, 0, ClickDelay), name + "nor is its release a tap (" + cancel + ")");
+                        check(!f.Actions.Released(native), name + "nor is its release a tap (" + cancel + ")");
                         f.Tick(true, 3.5f); f.Tick(false, 3.55f);
-                        check(f.Actions.Released(native, 0, ClickDelay), name + "the next deliberate tap works (" + cancel + ")");
+                        check(f.Actions.Released(native), name + "the next deliberate tap works (" + cancel + ")");
                     }
                     check(f.Hud.LastCleared == 0 && f.Hud.AllCleared == 0, name + "neither button calls the HUD directly; the game's own handling acts on the answer");
                 }
@@ -602,28 +650,26 @@ internal static class ActionChecks
             timer.Update(gate, now);
         }
         Step(true, 0, 10f);
-        check(!timer.Tapped(0, 0) && !timer.HoldReached(0), "an idle button is neither a tap nor a hold, even with zero thresholds");
+        check(!timer.TapReleased && !timer.HoldReached(0), "an idle button is neither a tap nor a hold, even with zero thresholds");
         Step(true, 1, 10f);
         check(timer.HoldReached(0) && !timer.HoldReached(.01f), "a zero press delay acts on the press itself");
         Step(true, 1, 10.5f);
         check(!timer.HoldReached(0) && timer.HoldReached(.5f) && !timer.HoldReached(float.NaN) && !timer.HoldReached(-1f),
             "each delay is reached once; a NaN or negative delay never repeats");
         Step(true, 0, 10.75f); // exactly representable, so the limits can be tested at equality
-        check(timer.Tapped(.75f, 0) && !timer.Tapped(.76f, 0) && timer.Tapped(0, .75f) && !timer.Tapped(0, .74f) && !timer.Tapped(float.NaN, 0),
-            "tap limits are inclusive and a NaN minimum never taps");
-        check(timer.Tapped(.5f, .25f) && !timer.Tapped(.5f, .24f) && !timer.Tapped(.76f, .25f) && !timer.Tapped(0, float.NaN),
-            "expireIn measures window duration after minimum (minimum + expireIn) and rejects NaN");
+        check(!timer.TapReleased && timer.ReleasedAfter(.75f) && !timer.ReleasedAfter(.76f) && !timer.ReleasedAfter(float.NaN),
+            "A completed hold is never a tap and the native timed release includes its threshold");
         Step(true, 1, 5f);
         Step(true, 1, 4f);
         Step(true, 0, 3f);
-        check(timer.Tapped(0, .25f), "a clock that runs backwards reads as a zero-length press, not as a negative one");
+        check(timer.TapReleased && timer.ReleasedAfter(0f), "a clock that runs backwards reads as a zero-length press, not as a negative one");
         Step(true, 1, 20f);
         timer.Reset();
         gate.Reset();
         Step(true, 1, 20.4f);
         check(!timer.HoldReached(PressDelay), "after a reset a still-held button is not a hold");
         Step(true, 0, 20.5f);
-        check(!timer.Tapped(0, 0), "and its release is not a tap");
+        check(!timer.TapReleased, "and its release is not a tap");
     }
 
     private sealed class Fixture
@@ -639,6 +685,7 @@ internal static class ActionChecks
         {
             _left = left;
             _frame = profile == ControllerBindingProfile.Frame;
+            TrackedControllers.Left = TrackedControllers.Right = _frame ? ControllerHardwareProfile.SteamFrame : ControllerHardwareProfile.Touch;
             TrackedControllers.Available = true;
             ModConfiguration.Instance.MotionControls.LeftHanded.Value = left;
             Bindings = new ControllerBindings(config);
@@ -654,7 +701,7 @@ internal static class ActionChecks
             GameManager.controlMapper = null;
             Time.timeScale = 1;
             Cursor.visible = WristMenu.IsOpen = NativeHandOptionWheel.IsOpen = CockpitHudWidgets.Editing = false;
-            CockpitMapInteraction.Reserved = CockpitLayout.Active = DynamicMap.mapMaximized = false;
+            CockpitLayout.Active = DynamicMap.mapMaximized = false;
             CursorManager.Flags = CursorFlags.None;
             CameraStateManager.cameraMode = CameraMode.cockpit;
             ExternalFlightInput.Active = false;
@@ -713,7 +760,7 @@ internal static class ActionChecks
             typeof(ControllerActions).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(Actions, null);
             if (name != "Update")
                 return;
-            if (Actions.Released(NativeControllerAction.Cancel, 0, ClickDelay))
+            if (Actions.Released(NativeControllerAction.Cancel))
                 UnselectTaps++;
             if (Actions.HoldReached(NativeControllerAction.Cancel, PressDelay))
                 ClearHolds++;

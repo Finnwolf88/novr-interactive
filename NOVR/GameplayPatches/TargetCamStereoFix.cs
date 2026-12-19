@@ -32,7 +32,8 @@ internal static class TargetCamStereoFix
         // The window these cameras draw is a cockpit screen too, showing the
         // outside world.
         Rendering.CockpitScreenFilter.Track(camera.targetTexture, interfaceOnly: false);
-        camera.stereoTargetEye = StereoTargetEyeMask.None;
+        // Unity 6 ignores stereoTargetEye in URP. Opt both instrument
+        // cameras out of XR via the pipeline's own camera data.
         var data = camera.GetUniversalAdditionalCameraData();
         if (data != null)
             data.allowXRRendering = false;

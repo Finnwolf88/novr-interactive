@@ -98,7 +98,7 @@ eye.pose.Value.position = new Vector3(0, 1, 0);
 head.Set(CommonUsages.centerEyeRotation, new Quaternion());
 Reject(NovrEyeGazeReadState.Invalid, "invalid head orientation");
 head.Set(CommonUsages.centerEyeRotation, new Quaternion(0, 0, 0, 1));
-foreach (var time in new[] { double.NaN, double.PositiveInfinity, -1, InputState.currentTime + 1 })
+foreach (var time in new[] { double.NaN, double.PositiveInfinity, -1, 0, InputState.currentTime + 1 })
 {
     eye.lastUpdateTime = time;
     Reject(NovrEyeGazeReadState.Invalid, "invalid input timestamp");
@@ -121,4 +121,48 @@ Devices.devices.Clear();
 Devices.devices.Add(new UnityEngine.InputSystem.InputDevice());
 Reject(NovrEyeGazeReadState.Unavailable, "unrelated input is not gaze");
 
+// While replacing a headset, Unity can briefly expose two matching layouts.
+eye.enabled = true;
+eye.lastUpdateTime = 20;
+InputState.currentTime = 20.005;
+replacement.lastUpdateTime = 20.004;
+Devices.devices.Add(replacement);
+Devices.devices.Add(eye);
+Check(Next(out var working) == NovrEyeGazeReadState.Tracked && working.InputTimestamp == 20,
+    "an unfinished replacement layout cannot block the working eye");
+replacement.pose = new GazeControl { Value = eye.pose.Value };
+foreach (var invalid in new[] { double.NaN, double.PositiveInfinity, 21 })
+{
+    replacement.lastUpdateTime = invalid;
+    Check(Next(out working) == NovrEyeGazeReadState.Tracked && working.InputTimestamp == 20,
+        "invalid replacement clock cannot mask current device");
+}
+replacement.lastUpdateTime = 20.004;
+Check(Next(out var switched) == NovrEyeGazeReadState.Tracked && switched.InputTimestamp == 20.004,
+    "newest healthy replacement wins");
+replacement.enabled = false;
+Check(NovrEyeGaze.Read(out var disabled) == NovrEyeGazeReadState.Unavailable && disabled.Equals(default(NovrEyeGazePose)),
+    "device loss between eyes clears the shared sample");
+Check(Next(out _) == NovrEyeGazeReadState.Tracked, "surviving device reacquired");
+InputState.currentTime = 20.060;
+Check(NovrEyeGaze.Read(out var delayed) == NovrEyeGazeReadState.Tracked && delayed.AgeSeconds > .05,
+    "a slow second eye updates age for the strict preset limit");
+InputState.currentTime = 20.110;
+Check(NovrEyeGaze.Read(out var stalled) == NovrEyeGazeReadState.Stale && stalled.Equals(default(NovrEyeGazePose)),
+    "a stalled second eye cannot consume expired input");
+eye.lastUpdateTime = 20.110;
+Check(Next(out _) == NovrEyeGazeReadState.Tracked, "new event resumes tracking");
+eye.pose.DisconnectDuringRead = true;
+var threw = false;
+try { Next(out _); }
+catch (InvalidOperationException) { threw = true; }
+Check(threw && NovrEyeGaze.Read(out var failed) == NovrEyeGazeReadState.Unavailable && failed.Equals(default(NovrEyeGazePose)),
+    "exception during the first draw cannot make the second draw claim a valid pose");
+eye.pose.DisconnectDuringRead = false;
+Check(Next(out _) == NovrEyeGazeReadState.Tracked, "read failures recover on the next frame");
+NovrEyeGaze.InvalidateSample();
+eye.pose.Value.isTracked = false;
+Check(NovrEyeGaze.Read(out _) == NovrEyeGazeReadState.Untracked, "explicit reset reacquires even in the same frame");
+
+NOVR.Rendering.FixedFoveationRuntime.CheckUnity6(eye.pose, Check);
 Console.WriteLine($"{checks} eye gaze input checks passed (source linked; no headset or game).");

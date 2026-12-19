@@ -8,9 +8,9 @@ as a Linux performance workaround.
 
 This implements NVIDIA NVAPI variable pixel shading through Unity render-thread
 callbacks. Begin binds a reusable R8_UINT rate texture and a viewport rate
-lookup table; End disables variable pixel shading globally and unbinds the rate
-view. There are no draw hooks, Present hooks, injected proxies, GPU waits,
-texture readbacks, or shader replacements. Optional diagnostics read only small
+lookup table. End disables variable pixel shading globally and unbinds the rate
+view. The DLL uses no Present hooks, injected proxies, GPU waits, texture
+readbacks, or shader replacements. Optional diagnostics read only small
 asynchronous query results.
 
 ## Supported render scope
@@ -19,10 +19,25 @@ The managed integration must enqueue Begin immediately before the intended
 opaque draw pass and End immediately after it. It must explicitly bind the
 camera's actual color/depth target before Begin and exclude mirror, UI,
 reflection, target cameras, shadows, post processing, and transparent passes.
-Native checks the bound color target and viewport at Begin. This first backend
+Native checks the bound color target and viewport at Begin. The opaque pass
 accepts only a full-target Texture2D at mip zero, one viewport, and 1x/2x/4x MSAA.
 It rejects texture arrays, partial viewports, mismatched sizes and unsupported
 sample counts. Draws inside a successful scope must keep the same target.
+
+The optional ABI 2 export `NovrFoveationAcquireCloudScope` accepts the same
+arguments as `NovrFoveationAcquireScope`. Resolve it separately so an older DLL
+can still shade the opaque pass. Only bracket the single-player cloud raymarch
+draw, with the intended target already bound. The managed caller controls
+single-player eligibility, projected center and radii. Native requires active
+VRS and a single-sample target. It forces Balanced rates (1x1, 2x1, 2x2).
+Cloud and opaque draws must never overlap.
+
+Each pass owns 32 packet slots, two rate-image caches and its own stereo
+counters. Cloud callbacks do not start or poll opaque GPU queries, replace
+opaque rate snapshots, or contribute to opaque resource or draw counters.
+A cloud resource or rate-application failure disables the cloud path until
+device replacement or Shutdown. Restore failures affect the shared graphics
+context and disable both paths.
 
 The rate map uses 16x16 tiles. Profiles 0 through 2 preserve the previous rates
 and masks exactly. Profiles 3 and 4 add a coarser middle and outer rate as well as
@@ -74,8 +89,10 @@ center remain the managed caller's responsibility. The native DLL does not open
 an eye tracker or change any runtime settings.
 
 `RateMapBuffer` regenerates into retained per-eye storage without heap allocation
-on center/radius changes. Its optimized row/column distance calculations preserve
-the original tile classifications exactly. If small gaze movement leaves those
+on center/radius changes. It computes squared distances once per row and column.
+Sweeping inward from the top and bottom edges, it grows two horizontal spans
+per row using the same inclusive distance comparison as `RateAt`. It rewrites
+only rows where either span changed. If small gaze movement leaves tile
 classifications identical, the GPU upload is skipped. Otherwise, only the bounding
 rectangle of changed texels is sent to `UpdateSubresource` on the immediate
 context, before binding that scope's shading-rate view. The R8_UINT textures use
@@ -85,8 +102,8 @@ can then be reused safely. There is no Map, Flush, query wait, or fence wait in
 this upload path. Driver command-buffer copies still have a cost; this is not a
 claim of zero overhead or a measured eye-tracking performance improvement.
 
-CPU rate-image storage is bounded to 1 MiB per eye at the existing maximum
-16384x16384 render-target size. Gaze changes allocate neither texture/view objects
+Each eye and pass uses at most 1 MiB for CPU rate-image pixels and 16 KiB for
+retained row spans at the maximum 16384x16384 target size. Gaze changes allocate neither texture/view objects
 nor application upload buffers per frame. Existing fixed foveation and full-rate
 restoration use the same scope boundaries as before. Mild/Balanced/Strong retain
 their previous shading rates in both fixed and eye-tracked operation.
@@ -120,11 +137,13 @@ the documented rendering-callback calling convention only.
 6. Only call `CancelScope` if neither event has been submitted. An unmatched Begin
    retains its lease. The pool eventually refuses new work instead of recycling
    memory that a delayed callback might still access. End-before-Begin is a
-   fatal protocol fault and also retains the queued lease.
-7. Event 3 (Reset) is a render-thread safety boundary: restore full rate, preserving
-   the enable flag, capability and caches. Event 4 (Shutdown) additionally disables
-   and releases device/cache references. Neither event retires outstanding leases.
-   The DLL must stay loaded until all issued callbacks finish; retaining its module
+   protocol fault while active. During teardown a delayed Begin retires its
+   abandoned packet without applying shading.
+7. Event 3 (Reset) restores full rate and preserves the enable flag, capability,
+   leases and caches. Event 4 (Shutdown) also disables the feature, releases
+   device/cache references and retires outstanding leases. Delayed callbacks
+   carrying handles from a prior session are ignored. The DLL must stay
+   loaded until all issued callbacks finish. Retaining its module
    until process exit avoids dangling callback addresses.
 
 All state and report access is serialized. COM and NVAPI immediate-context calls
@@ -137,6 +156,15 @@ Any fatal error requires restarting the optional feature's process to retry.
 capacity including NUL. `supported` and `failed` are JSON booleans. Diagnostics
 include the last HRESULT/NVAPI status, skipped scopes, and actual successful
 `leftApplied`, `rightApplied`, `leftRestored`, and `rightRestored` counters.
+`stereoFrames` counts opaque frames in which both eyes completed a matching
+End and successful full-rate restoration under the same profile. Multiple draws
+can contribute at most one pair per frame. Emergency resets never form a pair.
+`lastStereoFrame` gives the most recent completed frame index. It is valid
+when `stereoFrames` is nonzero, including frame index zero after wrap.
+`cloudStereoFrames` and `lastCloudStereoFrame` follow the same rules for cloud
+draws. `cloudReason` records the latest cloud result. Shutdown resets both
+pairs of counters. These fields confirm driver acceptance and restoration,
+without measuring GPU savings or image quality.
 `resourceBuilds` counts texture/view builds; `resourceUpdates` counts actual
 changed-region uploads. `leftCenterX`, `leftCenterY`, `rightCenterX`, and
 `rightCenterY` record the most recent successfully applied centers.
@@ -207,7 +235,8 @@ CXX=/path/to/x86_64-w64-mingw32-clang++ ./native/foveation/build.sh
 The build writes `native/foveation/bin/NovrFoveation.dll`, with static C++ runtime
 linking and no timestamp. The portable tests check image bounds, tile-edge protection, asymmetric centers,
 preset ordering, invalid inputs, allocation-free moving-gaze updates, exact
-partial-upload reconstruction, unchanged fixed masks, and the actual shared
+dirty rectangles against scalar tile differences, unchanged fixed masks,
+single-sample cloud eligibility, the Balanced cap, stereo pairing and the shared
 asynchronous query reader
 and lifecycle with adapter doubles. They cover pending/error early exit, invalid
 clock results, aborted queries, delayed End after query-slot reuse, Extreme and
@@ -215,10 +244,7 @@ Maximum sample modes, MSAA caps, and the shared rate-application state machine's
 4x4 rejection/restore/retry ordering and failure boundaries. Building and
 passing these checks does not test a Windows GPU, Unity render submission,
 visual quality, both-eye behavior, or performance. Those need a native Windows
-NVIDIA D3D11 playtest with counters and GPU timings. The user reported successful
-Windows testing and shader savings with the preceding .24/.25 builds. The new
-.26 rates and fallback still need their own Windows playtest; they were compiled
-and checked on Linux, not hardware-validated here.
+NVIDIA D3D11 playtest with counters and GPU timings.
 
 Primary references:
 

@@ -22,6 +22,7 @@ public class Core : MonoBehaviour
     private VrTogglerManager? _vrTogglerManager;
     private Action? _beforeQuit;
     private readonly VrStartRetry _vrRetry = new();
+    private readonly VrSessionRecovery _sessions = new();
     private VrStartNotice? _vrNotice;
     private bool _vrStartupBlocked;
 
@@ -52,7 +53,6 @@ public class Core : MonoBehaviour
         gameObject.AddComponent<VrUi.SpecialBehavior.CockpitStatusSources>();
         gameObject.AddComponent<VrUi.SpecialBehavior.VrDamageOverlay>();
         gameObject.AddComponent<VrUi.SpecialBehavior.CockpitMapWidget>();
-        gameObject.AddComponent<VrUi.SpecialBehavior.CockpitMapInteraction>();
         gameObject.AddComponent<VrUi.SpecialBehavior.MapStickHints>();
         gameObject.AddComponent<VrCamera.AircraftWalkaround>();
         gameObject.AddComponent<VrUi.Controllers.MenuControllerModels>();
@@ -69,9 +69,26 @@ public class Core : MonoBehaviour
         gameObject.AddComponent<MotionControls.NativeHandOptionWheel>();
         gameObject.AddComponent<MotionControls.TargetAcquisitionCue>();
         gameObject.AddComponent<MotionControls.PcVrCapabilities>();
+#if !NOVR_UNITY6
         gameObject.AddComponent<Rendering.FixedFoveationRuntime>();
+#endif
         gameObject.AddComponent<Rendering.VrImageQuality>();
+        gameObject.AddComponent<Rendering.VrShaderWarmup>();
+#if NOVR_UNITY6
+        if (Rendering.FixedFoveationRuntime.WindowsRenderer)
+            gameObject.AddComponent<Rendering.FixedFoveationRuntime>();
+        else
+        {
+            var gaze = Application.platform == RuntimePlatform.LinuxPlayer
+                ? gameObject.AddComponent<Rendering.LinuxFoveationRuntime>() : null;
+            Rendering.LinuxGazeShading.Attach(gameObject, gaze);
+        }
+        Rendering.SharedEyeShadows.Attach(gameObject);
+        Rendering.CockpitBenchmark.AttachIfRequested(gameObject);
+#endif
         gameObject.AddComponent<Rendering.CockpitScreenCadence>();
+        if (Environment.GetEnvironmentVariable("NOVR_DESKTOP_MIRROR") == "1")
+            gameObject.AddComponent<Rendering.DesktopMirror>();
         gameObject.AddComponent<VrUi.WristMenu>();
         Compatibility.ThirdPartyModBridges.Install();
     }
@@ -122,9 +139,35 @@ public class Core : MonoBehaviour
     private void Update()
     {
         NOVRPlugin.ConfigSaves?.Tick(Time.unscaledTime);
-        if (_vrTogglerManager == null || _vrTogglerManager.IsVrEnabled || _vrStartupBlocked)
+        if (_vrTogglerManager == null || _vrStartupBlocked)
             return;
         var now = Time.unscaledTime;
+        if (_vrTogglerManager.IsVrEnabled)
+        {
+            // On Windows (including Proton), OpenXRRestarter owns asynchronous
+            // startup and recovery. A sleeping headset can take several seconds
+            // to send XrReady after the loader has already reported success.
+            if (Application.platform != RuntimePlatform.LinuxPlayer || !_sessions.Due(now)) return;
+            var display = UnityEngine.Experimental.Rendering.XRSystem.GetActiveDisplay();
+            var state = UnityEngine.XR.OpenXR.OpenXRUtility.LinuxSessionState;
+            var recovery = _sessions.Inspect(now, display != null && display.running, state);
+            if (recovery == VrSessionRecovery.Action.None) return;
+            MotionControls.MotionFlightController.Instance?.ResetGrips();
+            if (!_vrTogglerManager.TryDisable())
+            {
+                // Never allocate a new loader over a provider still in use.
+                _vrStartupBlocked = true;
+                _vrNotice?.Show("XR shutdown failed. Restart this preview after closing SteamVR.", -1f, false);
+                Debug.LogWarning("[NOVR] XR recovery stopped: " + _vrTogglerManager.LastFailure);
+                return;
+            }
+            Rendering.VrFramePacing.Sync(false);
+            const string reason = "The VR session ended. Reconnect the headset.";
+            if (recovery == VrSessionRecovery.Action.Retry) _vrRetry.Failed(now);
+            _vrNotice?.Show(reason, _vrRetry.SecondsUntilRetry(now));
+            Debug.LogWarning($"[NOVR] XR session ended. Recovery={recovery}, state={state}.");
+            return;
+        }
         // A headset that was still waking up gets a few automatic attempts;
         // after that the key leaves the timing to the player.
         if (_vrRetry.Due(now) || Keyboard.current?.f11Key.wasPressedThisFrame == true)
@@ -147,11 +190,13 @@ public class Core : MonoBehaviour
             if (_vrNotice != null && _vrNotice.enabled)
                 Debug.Log("[NOVR] VR started.");
             _vrRetry.Succeeded();
+            _sessions.Started(Time.unscaledTime);
             if (_vrNotice != null)
                 _vrNotice.Hide();
             return;
         }
         if (Application.platform == RuntimePlatform.WindowsPlayer &&
+            !Compatibility.D3D11Startup.ProtonVulkan &&
             SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11 &&
             SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
         {
@@ -178,6 +223,8 @@ public class Core : MonoBehaviour
         var now = Time.unscaledTime;
         _vrRetry.Failed(now);
         var reason = _vrTogglerManager.LastFailure ?? "The VR runtime did not start.";
+        if (Compatibility.D3D11Startup.ProtonVulkan)
+            reason += " To switch back to Direct3D 11, remove NOVR_PROTON_VULKAN and -force-vulkan and restart.";
         Debug.LogWarning("[NOVR] VR did not start: " + reason + (_vrRetry.WaitingToRetry
             ? " Trying again in " + _vrRetry.SecondsUntilRetry(now).ToString("0") + " s."
             : " Press F11 to try again, or use Restart without VR on the desktop window (launch option: -novr-flat)."));
@@ -189,8 +236,8 @@ public class Core : MonoBehaviour
     {
         var previousAircraft = _aircraft;
         GameManager.GetLocalAircraft(out _aircraft);
-        if (_aircraft != previousAircraft)
-            NOVRHeadsetData.CalibrateTranslation();
+        if (_aircraft != null && _aircraft != previousAircraft)
+            NOVRHeadsetData.EnsureSeatOrigin();
     }
 
 }

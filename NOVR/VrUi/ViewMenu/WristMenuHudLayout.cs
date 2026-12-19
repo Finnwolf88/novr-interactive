@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using NOVR.VrUi.Native;
 using NOVR.VrUi.SpecialBehavior;
 using UnityEngine;
 using UnityEngine.UI;
@@ -8,24 +9,25 @@ namespace NOVR.VrUi;
 
 internal sealed partial class WristMenu
 {
-    private GameObject? _layoutPage, _hudAppearancePage, _hudWidgetPage, _aircraftProfilesPage, _hudAnglePage;
-    private Text? _layoutInfo, _hudWidgetInfo, _aircraftProfilesInfo, _hudAngleInfo;
+    private GameObject? _layoutPage, _hudWidgetPage, _aircraftProfilesPage, _hudAnglePage;
+    private Text? _layoutInfo, _hudWidgetInfo, _hudMode, _aircraftProfilesInfo, _hudAngleInfo;
     private Slider? _hudBackplateSlider;
     private ViewMenuControls.Check? _hudVisibility, _hudSnap;
     private readonly List<(ViewMenuControls.Scalar control, bool editing)> _hudSliders = new();
     private Text? _hudBackplateLabel;
     private ViewMenuControls.Scalar? _hudTextSize;
     private RectTransform? _hudLayoutAction, _hudAngleAction;
+    private readonly List<(string id, Button button, Image indicator)> _panelTabs = new();
+    private string? _activePanelTab;
     private readonly List<Button> _profileLoadButtons = new();
     private readonly List<Button> _profileSaveButtons = new();
     private readonly List<Button> _hudAvailableButtons = new(), _hudEditingButtons = new();
     private static CockpitHudWidgets? HudWidgets => CockpitHudWidgets.Instance;
-    private string SelectedHudId => HudWidgets?.SelectedId ?? "weapons";
+    private string SelectedHudId => HudWidgets?.SelectedId ?? "map";
 
     private void CreateHudLayoutPages()
     {
         BuildLayoutPage();
-        BuildWidgetListPage();
         BuildWidgetAppearancePage();
         BuildWidgetAnglePage();
         BuildAircraftProfilesPage();
@@ -35,51 +37,60 @@ internal sealed partial class WristMenu
     {
         _layoutPage = Page("LAYOUT");
         var parent = _layoutPage.transform;
-        Section(parent, "Current layout preview", 214);
+        Section(parent, "Aircraft layout", 214);
         var save = AddHudButton(parent, "", 0, 0, () => { if (HudWidgets?.SaveToSlot(HudWidgets.ProfileSlot) == true) Close(); }, true);
         _profileSaveButtons.Add(save.transform.parent.GetComponent<Button>());
         _liveLabels.Add((save, () => $"Save {HudWidgets?.ProfileAircraftName ?? "aircraft"}\nSlot {HudWidgets?.ProfileSlot ?? 1}"));
         AddHudButton(parent, "Cancel", 1, 0, () => { HudWidgets?.Finish(false); Close(); }, true);
-        AddHudButton(parent, "Continue moving", 0, 1, StartOrResumeLayout, true);
+        var edit = AddHudButton(parent, "Edit layout", 0, 1, StartOrResumeLayout);
+        _liveLabels.Add((edit, () => CockpitHudWidgets.Editing ? "Continue moving" : "Edit layout"));
+        NativeButtonFeedback.Configure(edit.transform.parent.GetComponent<Button>(), ViewMenuControls.Accent);
         AddHudButton(parent, "Bring within reach", 1, 1, () => { HudWidgets?.BringWithinReach(); Close(); }, true);
-        AddHudButton(parent, "Widget appearance", 0, 2, OpenWidgetAppearance);
+        AddHudButton(parent, "Cockpit panels", 0, 2, OpenWidgetAppearance);
         AddHudButton(parent, "Reset preview", 1, 2, () => HudWidgets?.ResetPreview(), true);
         AddHudButton(parent, "Aircraft profiles", 0, 3, OpenAircraftProfiles);
         _hudSnap = ViewMenuControls.Checkbox(_layoutPage.transform, _font!, "Edge snap", new Vector2(160, -3), 300,
             () => HudWidgets?.SnapEnabled == true, value => { if (HudWidgets?.Available == true) HudWidgets.SnapEnabled = value; });
-        _layoutInfo = Label(_layoutPage.transform, "", new Vector2(0, -132), new Vector2(510, 180), 18);
-    }
-
-    private void BuildWidgetListPage()
-    {
-        _hudAppearancePage = Page("WIDGET APPEARANCE");
-        var parent = _hudAppearancePage.transform;
-        Section(parent, "Choose an overlay", 214);
-        for (var i = 0; i < HudWidgetProfiles.Ids.Length; i++)
+        AddHudButton(parent, "Apply panel preset", 0, 4, () =>
         {
-            var id = HudWidgetProfiles.Ids[i];
-            AddHudButton(parent, HudWidgetProfiles.Label(id), i % 2, i / 2, () =>
-            {
-                if (HudWidgets?.Available != true)
-                    return;
-                HudWidgets!.Select(id);
-                ShowPage(_hudWidgetPage!);
-                RefreshHudLayoutEditor();
-            });
-        }
-        Label(_hudAppearancePage.transform, "Choose a widget to change its look.\nUse Edit layout to move the HUD and handles.",
-            new Vector2(0, -185), new Vector2(510, 70), 18);
+            if (HudWidgets?.Available != true || !CockpitHudWidgets.Editing)
+                return;
+            HudWidgets.ResetPanels();
+            RefreshHudLayoutEditor();
+        }, true);
+        Label(parent, "Panel preset keeps your\nseat and handles in place.", new Vector2(160, -60), new Vector2(300, 48), 18);
+        _layoutInfo = Label(parent, "", new Vector2(0, -168), new Vector2(610, 144), 18);
     }
 
     private void BuildWidgetAppearancePage()
     {
-        _hudWidgetPage = Page("HUD WIDGET");
+        _hudWidgetPage = Page("Cockpit panels");
         var parent = _hudWidgetPage.transform;
-        Section(parent, "Selected widget", 214);
-        _hudVisibility = ViewMenuControls.Checkbox(_hudWidgetPage.transform, _font!, "Visible", new Vector2(-160, 166), 300,
+        for (var i = 0; i < HudWidgetProfiles.Ids.Length; i++)
+        {
+            var id = HudWidgetProfiles.Ids[i];
+            var tab = AddButton(parent, HudWidgetProfiles.Label(id), i, 0, () =>
+            {
+                if (HudWidgets?.Available != true)
+                    return;
+                HudWidgets.Select(id);
+                RefreshHudLayoutEditor();
+            }, 3);
+            var rect = (RectTransform)tab.transform.parent;
+            rect.anchoredPosition = new Vector2(rect.anchoredPosition.x, 208);
+            rect.sizeDelta = new Vector2(rect.sizeDelta.x, 42);
+            ((RectTransform)tab.transform).sizeDelta = new Vector2(rect.sizeDelta.x - 8, 38);
+            var indicator = ViewMenuControls.Panel(rect, "Selected panel", new Vector2(0, -18), new Vector2(rect.sizeDelta.x - 22, 3), Color.white);
+            indicator.gameObject.SetActive(false);
+            var button = rect.GetComponent<Button>();
+            _hudAvailableButtons.Add(button);
+            _panelTabs.Add((id, button, indicator));
+        }
+        _hudVisibility = ViewMenuControls.Checkbox(parent, _font!, "Visible", new Vector2(-160, 158), 300,
             () => HudWidgets?.GetPose(SelectedHudId).Visible == true,
             value => ChangeHudPose(p => { p.Visible = value; return p; }));
-        ActionButton(parent, "All widgets  ›", 1, 166, Back);
+        _hudMode = Label(parent, "", new Vector2(160, 158), new Vector2(300, 42), 18);
+        _hudMode.color = ViewMenuControls.Muted;
         HudScalar(parent, "Size", 99, HudWidgetProfiles.MinScale, HudWidgetProfiles.MaxScale,
             () => HudWidgets?.GetPose(SelectedHudId).Scale ?? 1, value => ChangeHudPose(p => { p.Scale = value; return p; }), Percent, .01f);
         HudScalar(parent, "Readout opacity", 29, HudWidgetProfiles.MinOpacity, 1,
@@ -91,8 +102,24 @@ internal sealed partial class WristMenu
                 if (HudWidgetProfiles.SupportsTextSize(SelectedHudId))
                     ChangeHudPose(p => { p.TextScale = value; return p; });
             }, Percent, .01f);
-        _hudLayoutAction = (RectTransform)AddHudButton(parent, "Layout controls", 0, 5, ShowLayoutControls, true).transform.parent;
-        _hudAngleAction = (RectTransform)AddHudButton(parent, "Angle", 1, 5, () => { ShowPage(_hudAnglePage!); RefreshHudLayoutEditor(); }, true).transform.parent;
+        var layout = AddHudButton(parent, "Edit layout", 0, 5, () =>
+        {
+            if (HudWidgets?.Available != true)
+                return;
+            if (CockpitHudWidgets.Editing)
+                ShowLayoutControls();
+            else
+                StartOrResumeLayout();
+        });
+        _liveLabels.Add((layout, () => CockpitHudWidgets.Editing ? "Layout controls" : "Edit layout"));
+        _hudLayoutAction = (RectTransform)layout.transform.parent;
+        _hudAngleAction = (RectTransform)AddHudButton(parent, "Angle", 1, 5, () =>
+        {
+            if (HudWidgets?.Available != true || !CockpitHudWidgets.Editing)
+                return;
+            ShowPage(_hudAnglePage!);
+            RefreshHudLayoutEditor();
+        }, true).transform.parent;
         _hudWidgetInfo = Label(_hudWidgetPage.transform, "", new Vector2(0, -194), new Vector2(620, 92), 18);
     }
 
@@ -131,7 +158,8 @@ internal sealed partial class WristMenu
             _profileSaveButtons.Add(store.transform.parent.GetComponent<Button>());
             _liveLabels.Add((store, () => $"Save {HudWidgets?.ProfileAircraftName ?? "aircraft"}\nSlot {selectedSlot}"));
         }
-        AddButton(parent, "Edit current slot", 0, 3, StartOrResumeLayout);
+        var edit = AddHudButton(parent, "Edit current slot", 0, 3, StartOrResumeLayout);
+        _liveLabels.Add((edit, () => CockpitHudWidgets.Editing ? "Continue moving" : "Edit current slot"));
         _aircraftProfilesInfo = Label(_aircraftProfilesPage.transform, "", new Vector2(0, -125), new Vector2(510, 200), 19);
     }
 
@@ -209,14 +237,25 @@ internal sealed partial class WristMenu
     }
     private void OpenWidgetAppearance()
     {
-        ShowPage(_hudAppearancePage!);
+        ShowPage(_hudWidgetPage!);
         RefreshHudLayoutEditor();
     }
     private void RefreshHudLayoutEditor()
     {
         var manager = HudWidgets;
-        manager?.FocusAppearance(_hudWidgetPage?.activeSelf == true ? SelectedHudId : null);
         var available = manager?.Available == true;
+        var selected = available && _hudWidgetPage?.activeSelf == true ? SelectedHudId : null;
+        manager?.FocusAppearance(selected);
+        if (selected != _activePanelTab)
+        {
+            _activePanelTab = selected;
+            foreach (var tab in _panelTabs)
+            {
+                var active = tab.id == selected;
+                NativeButtonFeedback.Configure(tab.button, active ? ViewMenuControls.Accent : ViewMenuControls.Surface);
+                tab.indicator.gameObject.SetActive(active);
+            }
+        }
         foreach (var button in _hudAvailableButtons)
             if (button != null)
                 button.interactable = available;
@@ -256,19 +295,21 @@ internal sealed partial class WristMenu
         }
         if (_layoutInfo != null && _layoutPage?.activeSelf == true)
             _layoutInfo.text = !available ? "Enter a cockpit to arrange its layout." : manager?.CanSaveProfile != true ?
-                "Aircraft loading. All widgets can be previewed.\nSaving becomes available when its profile is ready." :
-                "Grip HUD widgets or enabled handles to move.\nTilt a held widget for pitch / yaw; roll stays level.\nUse both corners to move, tilt and resize together.\nClick either thumbstick to reopen this menu.\n\nSave and cancel apply to everything together.\nBring within reach moves distant items closer.";
-        if (_hudWidgetInfo != null && _hudWidgetPage?.activeSelf == true && manager != null)
+                "Aircraft loading. You can preview the layout.\nSaving becomes available when the profile is ready." :
+                !CockpitHudWidgets.Editing ?
+                "Choose Edit layout to move panels and handles.\nClick either thumbstick to return here.\n\nUse Cockpit panels to adjust size and visibility\nwithout moving anything." :
+                "Grip panels or handles to move them.\nTilt a panel to turn it. Grab opposite corners to resize.\nClick either thumbstick to reopen this menu.\n\nSave or cancel the whole preview together.";
+        if (_hudMode != null && _hudWidgetPage?.activeSelf == true)
+            _hudMode.text = !available ? "Cockpit unavailable" : CockpitHudWidgets.Editing ? "Layout preview" :
+                manager?.CanSaveProfile == true ? "Saves automatically" : "Preview only";
+        if (_hudWidgetInfo != null && _hudWidgetPage?.activeSelf == true)
         {
             var infoRect = (RectTransform)_hudWidgetInfo.transform;
             infoRect.anchoredPosition = new Vector2(0, textOnly ? -225 : -194);
             infoRect.sizeDelta = new Vector2(620, textOnly ? 48 : 92);
-            _hudWidgetInfo.text = textOnly ? HudWidgetProfiles.Label(SelectedHudId) + " · Text size changes readouts only.\n" +
-                (manager.CanSaveProfile != true ? "Aircraft loading; appearance is preview only." : CockpitHudWidgets.Editing ?
-                    "Preview: save or cancel in Layout controls." : "Appearance changes save automatically.") : HudWidgetProfiles.Label(SelectedHudId) +
-                "\nBackplate opacity leaves readouts unchanged.\n" +
-                (manager.CanSaveProfile != true ? "Aircraft loading; appearance is preview only." : CockpitHudWidgets.Editing ? "Preview only; save or cancel in Layout controls.\nEmpty / hidden widgets show while editing." :
-                    "Appearance changes save automatically.\nUse Edit layout to move or angle this widget.");
+            _hudWidgetInfo.text = !available ? "Enter a cockpit to adjust its panels." :
+                PanelHint(SelectedHudId) +
+                (CockpitHudWidgets.Editing ? "\nSave or cancel in Layout controls." : "\nChoose Edit layout to move, dock or angle a panel.");
         }
         if (_hudAngleInfo != null && _hudAnglePage?.activeSelf == true)
         {
@@ -276,13 +317,26 @@ internal sealed partial class WristMenu
             _hudAngleInfo.text = !available ? "Enter a cockpit to adjust a widget." :
                 HudWidgetProfiles.Label(SelectedHudId) + $"\nPitch {angles.x:0.#}° · Yaw {angles.y:0.#}°\nRoll stays level.\n\n" +
                 (CockpitHudWidgets.Editing ? "Drag a slider or grip the widget and tilt it.\n\nSave or cancel in Layout controls." :
-                    "Start Edit layout from View home first.\nAngles are saved with the layout.");
+                    "Choose Edit layout first.\nAngles are saved with the layout.");
         }
         if (_aircraftProfilesInfo != null && _aircraftProfilesPage?.activeSelf == true)
             _aircraftProfilesInfo.text = !available ? "Enter a cockpit to use its profiles." : manager?.CanSaveProfile != true ?
                 "Aircraft loading. Saving and loading will become\navailable when its profile is ready." :
                 $"{manager!.ProfileAircraftName} · Slot {manager.ProfileSlot}\nThree separate layouts for this aircraft only.\nSeat, handles and HUD widgets save together.\n\n" +
-                (CockpitHudWidgets.Editing ? "Save to any slot above, or cancel in Layout.\nLoading is disabled while editing." :
-                    "Load a slot, then choose Edit current slot.\nExisting layouts are preserved in Slot 1.");
+                (CockpitHudWidgets.Editing ? "Saving replaces the selected slot.\nLoading is disabled while editing.\nChoose Layout to cancel." :
+                    "Load a slot, then choose Edit current slot.\nClick either thumbstick to return and save.");
     }
+
+    // Visibility in a layout and the source's own settings are independent.
+    // Explain why an enabled panel may be empty without changing either one.
+    private static string PanelHint(string id) => id switch
+    {
+        "feed" when !ModConfiguration.Instance.CockpitAlerts.Feed.Value =>
+            "Kill feed is off under HUD & aim → HUD.",
+        "feed" => "The feed appears when the game reports a kill.",
+        "weapons" when PlayerSettings.hudWeapons != 1 =>
+            "Choose Top right for weapons under Settings → HUD.",
+        "weapons" => "Weapons include countermeasures and power when fitted.",
+        _ => "Backplate opacity changes the background only."
+    };
 }

@@ -101,14 +101,19 @@ try
     revision = restored.ChangeVersion;
     restored.Profile.Value = ControllerBindingProfile.Touch;
     True(restored.ChangeVersion > revision && restored.EffectiveProfile == ControllerBindingProfile.Touch, "Manual override changes revision");
-    Equal(restored.ButtonProfile(false), ControllerBindingProfile.Touch, "Availability validates against the target profile being edited");
-    True(!restored.TryApplyEdit(ControllerActionId.Gear, new(ControllerButton.Shoulder, ControllerHandRole.Right), true),
-        "Frame-only buttons are rejected when editing Touch even on Frame hardware");
+    Equal(restored.ButtonProfile(false), ControllerBindingProfile.Frame, "A forced bank cannot change the attached controller's layout");
+    True(restored.TryApplyEdit(ControllerActionId.Gear, new(ControllerButton.Shoulder, ControllerHandRole.Right), true),
+        "Physical bumper is available while editing on Frame hardware");
+    True(restored.UndoEdit(), "Undo restores Touch edit");
     Hardware(ControllerBindingProfile.Touch);
     restored.Profile.Value = ControllerBindingProfile.Frame;
-    Equal(restored.ButtonProfile(false), ControllerBindingProfile.Frame, "Editing Frame on Touch hardware validates against Frame");
+    Equal(restored.ButtonProfile(false), ControllerBindingProfile.Touch, "Frame aliases on Touch resolve on the connected controller");
+    True(!restored.TryApplyEdit(ControllerActionId.Gear, new(ControllerButton.Shoulder, ControllerHandRole.Right), true),
+        "Frame-only buttons are rejected on Touch hardware");
+    TrackedControllers.Right = ControllerHardwareProfile.Unknown;
+    Equal(restored.ButtonProfile(false), ControllerBindingProfile.Frame, "Disconnected controller editing uses the selected bank");
     True(restored.TryApplyEdit(ControllerActionId.Gear, new(ControllerButton.Shoulder, ControllerHandRole.Right), true),
-        "Frame buttons are accepted when editing Frame even on Touch hardware");
+        "A saved Frame layout can still be edited offline");
     True(restored.UndoEdit(), "Undo restores Frame edit");
     restored.Profile.Value = ControllerBindingProfile.Auto;
 
@@ -119,7 +124,15 @@ try
         Hardware(ControllerBindingProfile.Touch);
         ModConfiguration.Instance.MotionControls.LeftHanded.Value = false;
         var layoutBindings = new ControllerBindings(Config("throttle-layout-touch-" + layout));
-        layoutBindings.ApplyThrottleLayout(layout);
+        var version = layoutBindings.ChangeVersion;
+        if (layout == ThrottleBindingLayout.VtolStyle)
+            True(layoutBindings.ApplyThrottleLayout(layout), "Conflict-free throttle preset applies directly");
+        else
+        {
+            True(!layoutBindings.ApplyThrottleLayout(layout) && layoutBindings.ChangeVersion == version && !layoutBindings.CanUndoEdit,
+                "A throttle preset cannot silently displace Next Weapon");
+            True(layoutBindings.ApplyThrottleLayout(layout, true), "Explicit replacement confirms the full throttle preset");
+        }
         foreach (var action in ControllerBindingDefaults.Actions)
             Equal(layoutBindings.GetConflicts(action, layoutBindings.Get(action), false).Length, 0,
                 "Touch " + layout + " conflict-free for " + action);
@@ -136,6 +149,11 @@ try
                 "Touch CountermeasureTrigger binds NextCountermeasure to Secondary");
             Equal(layoutBindings.Get(ControllerActionId.NextWeapon).Button, ControllerButton.None,
                 "Touch CountermeasureTrigger clears colliding NextWeapon");
+        }
+        if (layout != ThrottleBindingLayout.VtolStyle)
+        {
+            True(layoutBindings.UndoEdit(), "One undo restores every throttle assignment");
+            Equal(layoutBindings.TouchPreset, TouchLayout.Classic, "Throttle undo also restores Next Weapon");
         }
     }
     Hardware(ControllerBindingProfile.Touch);
@@ -246,7 +264,9 @@ try
     True(perBank.CanUndoEdit && perBank.UndoEdit(), "Frame retains its own undo through profile switches");
     Equal(perBank.Get(ControllerActionId.Radar), frameZoom, "Frame undo restores Frame button and hand");
     TouchCountermeasureChecks.Run(True, Config);
+    LayoutChecks.Run(True, Config);
     ActionChecks.Run(True, Config);
+    ActionChecks.MapCancelChecks(True, Config);
     Console.WriteLine($"Controller binding checks passed: {count} assertions (actual binding/action sources and BepInEx config persistence).");
 }
 finally { Directory.Delete(directory, true); }

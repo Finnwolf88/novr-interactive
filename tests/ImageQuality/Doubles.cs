@@ -72,8 +72,8 @@ namespace UnityEngine
     {
         public static bool PackedFloatTargets = true;
         public static bool FloatTargets = true;
-        public static bool IsFormatSupported(Experimental.Rendering.GraphicsFormat format, Experimental.Rendering.FormatUsage usage) =>
-            format switch
+        public static bool IsFormatSupported(Experimental.Rendering.GraphicsFormat format, Experimental.Rendering.GraphicsFormatUsage usage) =>
+            usage == Experimental.Rendering.GraphicsFormatUsage.Render && format switch
             {
                 Experimental.Rendering.GraphicsFormat.B10G11R11_UFloatPack32 => PackedFloatTargets,
                 Experimental.Rendering.GraphicsFormat.R16G16B16A16_SFloat => FloatTargets,
@@ -279,7 +279,7 @@ namespace UnityEngine
 namespace UnityEngine.Experimental.Rendering
 {
     public enum GraphicsFormat { None, R8G8B8A8_SRGB, R8G8B8A8_UNorm, RGBA_DXT1_SRGB, RGBA_DXT1_UNorm, B10G11R11_UFloatPack32, R16G16B16A16_SFloat }
-    public enum FormatUsage { Sample, Render }
+    public enum GraphicsFormatUsage { Sample, Render }
     [Flags]
     public enum TextureCreationFlags { None = 0, MipChain = 1, DontInitializePixels = 4 }
     public static class GraphicsFormatUtility

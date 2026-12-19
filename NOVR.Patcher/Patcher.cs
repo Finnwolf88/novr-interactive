@@ -6,9 +6,10 @@ using System.Linq;
 using System.Reflection;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using NOVR.Compatibility;
 
-[assembly: AssemblyVersion("0.4.9.0")]
-[assembly: AssemblyFileVersion("0.4.9.0")]
+[assembly: AssemblyVersion("0.5.0.10")]
+[assembly: AssemblyFileVersion("0.5.0.10")]
 
 public class Patcher
 {
@@ -117,10 +118,17 @@ public class Patcher
         var dataPath = Path.Combine(gamePath, gameName + "_Data");
         var patcherPath = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)
             ?? throw new InvalidOperationException("Cannot locate the NOVR patcher directory.");
-        _pluginEnabled = PluginPresence.IsEnabled(patcherPath);
+        PreparePayload(patcherPath, dataPath, Environment.GetCommandLineArgs().Skip(1));
+    }
+
+    internal static void PreparePayload(string patcherPath, string dataPath, IEnumerable<string> arguments)
+    {
+        // The parent-exit check above still runs on a restart into flat mode.
+        // Leave the XR files and in-memory assemblies untouched for this session.
+        _pluginEnabled = !GraphicsStartupProtocol.IsFlatLaunch(arguments) && PluginPresence.IsEnabled(patcherPath);
         if (!_pluginEnabled)
         {
-            Console.WriteLine("[NOVR.Patcher] NOVR plugin is not enabled in BepInEx/plugins; skipping XR payload setup.");
+            Console.WriteLine("[NOVR.Patcher] Flat/headless session or disabled NOVR plugin. Skipping XR payload setup.");
             return;
         }
 
@@ -210,7 +218,11 @@ public class Patcher
                     continue;
                 }
             }
-            PayloadFile.CopyIfChanged(file.FullName, targetFilePath);
+            // Unity may have scanned UnitySubsystems before BepInEx ran.
+            // Tell the plugin even when its own content comparison sees no diff.
+            if (PayloadFile.CopyIfChanged(file.FullName, targetFilePath) &&
+                file.Name is "UnitySubsystemsManifest.json" or "UnityOpenXR.dll" or "openxr_loader.dll")
+                PayloadFile.MarkNativeStaged();
         }
 
         foreach (var subDir in dirs)

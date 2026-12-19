@@ -23,9 +23,10 @@ internal sealed class InteractionAudio : MonoBehaviour
         var left = (device.characteristics & InputDeviceCharacteristics.Left) != 0;
         var side = left ? 0 : 1;
         var index = (int)cue;
-        if (Time.unscaledTime < instance._next[side, index])
+        var now = Time.realtimeSinceStartup;
+        if (now < instance._next[side, index])
             return;
-        instance._next[side, index] = Time.unscaledTime + .045f;
+        instance._next[side, index] = now + .045f;
         if (!instance._ready)
             instance.Prepare();
         GameManager.GetLocalAircraft(out var aircraft);

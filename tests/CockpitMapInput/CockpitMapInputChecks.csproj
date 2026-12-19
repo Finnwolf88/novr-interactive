@@ -4,7 +4,6 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../NOVR/VrUi/Map/CockpitMapInputState.cs" Link="CockpitMapInputState.cs" />
     <Compile Include="../../NOVR/VrUi/Map/MaximizedMapCommandInput.cs" Link="MaximizedMapCommandInput.cs" />
     <Compile Include="../../NOVR/Input/ControllerButtonGate.cs" Link="ControllerButtonGate.cs" />
     <Compile Include="../../NOVR/FlightControls/FlightControlMath.cs" Link="FlightControlMath.cs" />

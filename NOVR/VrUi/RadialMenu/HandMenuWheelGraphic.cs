@@ -39,7 +39,7 @@ internal sealed class HandMenuWheelGraphic : MaskableGraphic
         label.layer = gameObject.layer;
         var text = label.GetComponent<Text>();
         text.text = label.name;
-        text.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         text.fontSize = 18;
         text.alignment = TextAnchor.MiddleCenter;
         text.color = Color.white;

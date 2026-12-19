@@ -128,7 +128,7 @@ internal sealed class TargetingHudStyle : MonoBehaviour
     // half a second, so the switch patch styles it before its first frame.
     internal static void StyleWeaponState(HUDWeaponState state)
     {
-        if (state == null)
+        if (state == null || state is NuclearOption.PhysicalHUD.PhysicalHUDWeaponState)
             return;
         var widget = state is HUDMissileState || state is HUDLaserGuidedState || state is HUDCargoState;
         if (widget)

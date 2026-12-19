@@ -223,7 +223,8 @@ namespace UnityEngine
     }
     public static class Resources
     {
-        public static T GetBuiltinResource<T>(string name) where T : Object, new() => new();
+        public static T GetBuiltinResource<T>(string name) where T : Object, new() =>
+            typeof(T) == typeof(Font) && name != "LegacyRuntime.ttf" ? throw new System.ArgumentException(name) : new T();
     }
     public static class Mathf
     {

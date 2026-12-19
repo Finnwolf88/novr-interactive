@@ -28,6 +28,11 @@ NOVR_FFR_API int NOVR_FFR_CALL NovrFoveationSetDiagnostics(int enabled);
 NOVR_FFR_API void* NOVR_FFR_CALL NovrFoveationAcquireScope(void* expectedNativeTexture,
     std::uint32_t width, std::uint32_t height, std::uint32_t samples, std::uint32_t eye,
     float centerX, float centerY, float innerRadius, float outerRadius, std::uint32_t profile, std::uint32_t frameIndex);
+// Optional ABI 2 export. Only active VRS may shade this single-sample pass.
+// Balanced (profile 1) is enforced independently of the world profile.
+NOVR_FFR_API void* NOVR_FFR_CALL NovrFoveationAcquireCloudScope(void* expectedNativeTexture,
+    std::uint32_t width, std::uint32_t height, std::uint32_t samples, std::uint32_t eye,
+    float centerX, float centerY, float innerRadius, float outerRadius, std::uint32_t profile, std::uint32_t frameIndex);
 // Call CancelScope ONLY if neither Begin nor End has been submitted to Unity.
 NOVR_FFR_API int NOVR_FFR_CALL NovrFoveationCancelScope(void* packet);
 // JSON; returns UTF-8 bytes excluding NUL, or -(required capacity including NUL).
@@ -39,5 +44,5 @@ NOVR_FFR_API int NOVR_FFR_CALL NovrFoveationCopyReport(char* buffer, int capacit
 // End owns packet retirement. Do not reuse command buffers containing a packet.
 // Probe, Reset and Shutdown accept null. Reset restores full-rate only, keeping
 // cached resources and capability. Shutdown additionally disables and releases
-// resources. Neither frees outstanding packet leases. Do not unload this DLL
+// resources and retires leases. Stale handles are ignored. Do not unload this DLL
 // until every submitted event has executed. Keeping it loaded until exit is safest.

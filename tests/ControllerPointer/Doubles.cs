@@ -23,6 +23,7 @@ namespace UnityEngine
     {
         public bool enabled = true; public bool isActiveAndEnabled => !Destroyed && enabled && gameObject.activeInHierarchy;
     }
+    public class MonoBehaviour : Behaviour { }
     public sealed class GameObject : Object
     {
         public readonly List<Component> Components = new(); public readonly Transform transform;
@@ -54,7 +55,7 @@ namespace UnityEngine
     }
     public class Transform : Component
     {
-        public Transform? parent; public Vector3 position; public Quaternion rotation = Quaternion.identity; public Vector3 localScale = new(1, 1, 1);
+        public Transform? parent; public Vector3 position; public Vector3 localPosition; public Quaternion rotation = Quaternion.identity; public Vector3 localScale = new(1, 1, 1);
         public Vector3 forward => rotation * Vector3.forward; public Vector3 up => rotation * new Vector3(0, 1, 0);
         public void SetParent(Transform value, bool worldPositionStays) => parent = value;
         public Vector3 TransformPoint(Vector3 v) => position + rotation * new Vector3(v.x * localScale.x, v.y * localScale.y, v.z * localScale.z);
@@ -79,11 +80,16 @@ namespace UnityEngine
     }
     public readonly record struct Rect(float x, float y, float width, float height)
     {
+        public bool Contains(Vector3 point) => point.x >= xMin && point.x < xMax && point.y >= yMin && point.y < yMax;
         public float xMin => x; public float xMax => x + width; public float yMin => y; public float yMax => y + height;
     }
     public readonly record struct Vector2(float x, float y)
     {
         public static Vector2 zero => default; public float sqrMagnitude => x * x + y * y;
+        public static Vector2 operator -(Vector2 a) => new(-a.x, -a.y);
+        public static Vector2 operator +(Vector2 a, Vector2 b) => new(a.x + b.x, a.y + b.y);
+        public static Vector2 operator *(Vector2 a, float b) => new(a.x * b, a.y * b);
+        public static Vector2 operator /(Vector2 a, float b) => new(a.x / b, a.y / b);
         public static Vector2 operator -(Vector2 a, Vector2 b) => new(a.x - b.x, a.y - b.y);
         public static explicit operator Vector2(Vector3 a) => new(a.x, a.y);
         public static float Distance(Vector2 a, Vector2 b) => MathF.Sqrt((a - b).sqrMagnitude);
@@ -96,6 +102,7 @@ namespace UnityEngine
         public static Vector3 operator +(Vector3 a, Vector3 b) => From(a.Numerics + b.Numerics); public static Vector3 operator -(Vector3 a, Vector3 b) => From(a.Numerics - b.Numerics);
         public static Vector3 operator -(Vector3 a) => new(-a.x, -a.y, -a.z); public static Vector3 operator *(Vector3 a, float b) => From(a.Numerics * b); public static float Dot(Vector3 a, Vector3 b) => N.Vector3.Dot(a.Numerics, b.Numerics);
         public static Vector3 Lerp(Vector3 a, Vector3 b, float t) => From(N.Vector3.Lerp(a.Numerics, b.Numerics, t));
+        public static float Distance(Vector3 a, Vector3 b) => N.Vector3.Distance(a.Numerics, b.Numerics);
     }
     public readonly struct Quaternion(N.Quaternion value)
     {
@@ -160,6 +167,7 @@ namespace UnityEngine
     }
     public sealed class Canvas : Behaviour
     {
+        public Camera? worldCamera;
         public RenderMode renderMode = RenderMode.WorldSpace; public int sortingLayerID, sortingOrder;
         public float planeDistance; public bool overrideSorting, pixelPerfect;
         public Canvas rootCanvas
@@ -183,6 +191,7 @@ namespace UnityEngine
     }
     public static class Mathf
     {
+        public static bool Approximately(float a, float b) => Math.Abs(a - b) < .00001f;
         public static float Min(float a, float b) => Math.Min(a, b);
         public static float Max(float a, float b) => Math.Max(a, b);
         public static float Clamp(float value, float min, float max) => Math.Clamp(value, min, max);
@@ -193,6 +202,7 @@ namespace UnityEngine
     }
     public static class Time
     {
+        public static int frameCount;
         public static float unscaledDeltaTime = 1f / 90, unscaledTime;
     }
     public static class Debug
@@ -329,12 +339,32 @@ namespace UnityEngine.EventSystems
 }
 namespace UnityEngine.UI
 {
+    public struct ColorBlock
+    {
+        public Color normalColor, highlightedColor, pressedColor, selectedColor, disabledColor;
+        public float colorMultiplier, fadeDuration;
+    }
+    public sealed class Outline : Behaviour
+    {
+        public Color effectColor;
+        public Vector2 effectDistance;
+    }
+    public sealed class Button : Selectable, EventSystems.IPointerClickHandler
+    {
+        public int Clicks;
+        public Transition transition;
+        public ColorBlock colors;
+        public Graphic? targetGraphic;
+        public void OnPointerClick(EventSystems.PointerEventData data) => Clicks++;
+    }
     public class Selectable : Behaviour
     {
+        public enum Transition { ColorTint }
         public bool interactable = true; public bool IsInteractable() => interactable;
     }
     public class Graphic : Behaviour
     {
+        public Color color;
         public bool raycastTarget = true; public int depth = 1; public readonly CanvasRenderer canvasRenderer = new(); public RectTransform rectTransform => (RectTransform)transform;
         public bool Raycast(Vector2 screen, Camera camera) => true;
     }
@@ -371,6 +401,8 @@ namespace NOVR
         }
         public sealed class Bindings
         {
+            public int ChangeVersion;
+            public bool AllowPrimaryOrder = true;
             public readonly Setting<bool> PointerEnabled = new(true); public readonly Setting<float> PointerResponse = new(0);
         }
         public sealed class Motion
@@ -383,10 +415,11 @@ namespace NOVR.MotionControls
 {
     public struct ControllerSample
     {
-        public bool Valid, Primary, Secondary, Menu, Shoulder, Top, Outside, StickClick; public float Trigger, Grip; public UnityEngine.Vector2 Axis; public UnityEngine.Vector3 AimPosition; public UnityEngine.Quaternion AimRotation; public int Device;
+        public int UnavailableButtons; public bool Valid, HasAxis, Primary, Secondary, Menu, Shoulder, Top, Outside, StickClick; public float Trigger, Grip; public UnityEngine.Vector2 Axis; public UnityEngine.Vector3 AimPosition; public UnityEngine.Quaternion AimRotation; public int Device;
     }
     public static class TrackedControllers
     {
+        public static bool Available = true;
         public static ControllerSample Left, Right; public static ControllerSample Read(bool left) => left ? Left : Right;
     }
     public static class HelmetNightVision
@@ -399,16 +432,18 @@ namespace NOVR.MotionControls
     }
     public static class InteractionHaptics
     {
-        public static int Pulses; public static void Pulse(int device, float strength, float duration) => Pulses++;
+        internal static readonly List<(int device, InteractionCue cue)> Events = new();
+        internal static int Orders;
+        internal static void Pulse(int device, float amplitude, float time) => Orders++;
+        internal static void Pulse(int device, InteractionCue cue) => Events.Add((device, cue));
     }
 }
 namespace NOVR.VrUi.Native
 {
     public sealed class FeedbackPreviewButton : UnityEngine.Behaviour
     {
-        public void Arm(bool left, int device)
-        {
-        }
+        public int Arms;
+        public void Arm(bool left, int device) => Arms++;
         public void Cancel()
         {
         }
@@ -418,7 +453,4 @@ public static class SceneSingleton<T>
 {
     public static T? i;
 }
-public sealed class DynamicMap : UnityEngine.Behaviour
-{
-    public static bool mapMaximized; public UnityEngine.UI.Image? mapBackground;
-}
+public sealed class MFDScreen : UnityEngine.Behaviour { }

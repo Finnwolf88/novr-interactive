@@ -19,11 +19,10 @@ public class NOVRFlightHudBehavior : UIRenderedCanvasBehavior
         if (hmdcenter != null)
             hmdcenter.gameObject.AddComponent(typeof(NOVRHMDBehavior));
 
+        // CockpitStatusSources borrows the native TopRightPanel as one unit.
+        // Keep its authored hierarchy and layout intact until the slot exists.
         if (hudcenter != null)
-        {
-            MoveHmdPanelToHud("TopRightPanel", hudcenter, hmdcenter, new Vector3(330, 290, 0f), new Vector3(0.6f, 0.6f, 0.6f));
-            MoveHmdPanelToHud("LowerLeftPanel", hudcenter, null, new Vector3(-400f, 80f, 0f), new Vector3(0.6f, 0.6f, 0.6f));
-        }
+            MoveLowerLeftPanel(hudcenter);
 
         var targetDesignator = FindChildStartingWith(transform, "targetDesignator");
         if (targetDesignator != null)
@@ -39,10 +38,6 @@ public class NOVRFlightHudBehavior : UIRenderedCanvasBehavior
 
         if (!gameObject.TryGetComponent<FocusedFlightHud>(out _))
             gameObject.AddComponent<FocusedFlightHud>();
-
-        if (!gameObject.TryGetComponent<Fs20HudPresentation>(out _))
-            gameObject.AddComponent<Fs20HudPresentation>();
-
     }
 
     protected override void Update()
@@ -56,119 +51,19 @@ public class NOVRFlightHudBehavior : UIRenderedCanvasBehavior
     private void OnDisable() => _recoveryVisibility.Restore();
     private void OnDestroy() => _recoveryVisibility.Restore();
 
-    private void MoveHmdPanelToHud(string panelName, Transform noVrHudParent, Transform? hmdPlaceholderParent, Vector3 localPosition, Vector3 localScale)
+    private void MoveLowerLeftPanel(Transform hudCenter)
     {
-        if (noVrHudParent == null)
+        var panel = FindChildStartingWith(transform, "LowerLeftPanel");
+        if (panel == null || panel.parent == hudCenter)
             return;
 
-        var panel = FindChildStartingWith(transform, panelName);
-        if (panel == null || panel.parent == noVrHudParent)
-            return;
-
-        var originalParent = panel.parent;
-        var originalRect = panel as RectTransform;
-        var anchorMin = originalRect != null ? originalRect.anchorMin : Vector2.zero;
-        var anchorMax = originalRect != null ? originalRect.anchorMax : Vector2.zero;
-        var pivot = originalRect != null ? originalRect.pivot : new Vector2(0.5f, 0.5f);
-        var anchoredPosition = originalRect != null ? originalRect.anchoredPosition : Vector2.zero;
-        var sizeDelta = originalRect != null ? originalRect.sizeDelta : Vector2.zero;
-        var originalLocalRotation = panel.localRotation;
-        var originalLocalScale = panel.localScale;
-
-        panel.SetParent(noVrHudParent, false);
-        panel.localPosition = localPosition;
+        panel.SetParent(hudCenter, false);
+        panel.localPosition = new Vector3(-400f, 80f, 0f);
         panel.localEulerAngles = Vector3.zero;
-        panel.localScale = localScale;
-        MakePanelInvisible(panel);
-        HudReadability.Add(panel, panelName == "LowerLeftPanel");
-
-        if (panelName == "TopRightPanel")
-        {
-            CreateTopRightPanelPlaceholder(
-                hmdPlaceholderParent != null ? hmdPlaceholderParent : originalParent,
-                originalRect != null,
-                anchorMin,
-                anchorMax,
-                pivot,
-                anchoredPosition,
-                sizeDelta,
-                originalLocalRotation,
-                originalLocalScale);
-            PositionTopRightPanelChildren(panel);
-        }
-    }
-
-    // NOX.Hooks.RWRHud scans HeadMountedDisplay (HMDCenter) direct children for
-    // "TopRightPanel" in Start() and reads TRPanel.anchoredPosition / rect in Update().
-    private static void CreateTopRightPanelPlaceholder(
-        Transform? parent,
-        bool hasRectLayout,
-        Vector2 anchorMin,
-        Vector2 anchorMax,
-        Vector2 pivot,
-        Vector2 anchoredPosition,
-        Vector2 sizeDelta,
-        Quaternion localRotation,
-        Vector3 localScale)
-    {
-        if (parent == null || parent.Find("TopRightPanel") != null)
-            return;
-
-        var placeholder = new GameObject("TopRightPanel", typeof(RectTransform));
-        placeholder.layer = parent.gameObject.layer;
-        var rect = placeholder.GetComponent<RectTransform>();
-        rect.SetParent(parent, false);
-        rect.localRotation = localRotation;
-        rect.localScale = localScale;
-        if (hasRectLayout)
-        {
-            rect.anchorMin = anchorMin;
-            rect.anchorMax = anchorMax;
-            rect.pivot = pivot;
-            rect.sizeDelta = sizeDelta;
-            rect.anchoredPosition = anchoredPosition;
-        }
-        placeholder.SetActive(false);
-    }
-
-    private static void MakePanelInvisible(Transform panel)
-    {
+        panel.localScale = new Vector3(.6f, .6f, .6f);
         var image = panel.GetComponent<Image>();
         if (image != null)
             image.enabled = false;
-    }
-
-    private static void MakeChildImageInvisible(Transform parent, string childName)
-    {
-        var child = FindChildStartingWith(parent, childName);
-        if (child == null)
-            return;
-
-        var image = child.GetComponent<Image>();
-        if (image != null)
-            image.enabled = false;
-    }
-
-
-    private static void PositionTopRightPanelChildren(Transform topRightPanel)
-    {
-        SetChildLocalPosition(topRightPanel, "countermeasuresBackground", new Vector3(-750f, -55f, 0f));
-        SetChildLocalPosition(topRightPanel, "weaponPanel", new Vector3(-100f, -55f, 0f));
-        SetChildLocalPosition(topRightPanel, "PowerPanel", new Vector3(-350f, -80f, 0f));
-        var powerPanel = FindChildStartingWith(topRightPanel, "PowerPanel");
-        if (powerPanel == null)
-            return;
-
-        MakePanelInvisible(powerPanel);
-        MakeChildImageInvisible(powerPanel, "chargeBarBackground");
-    }
-
-    private static void SetChildLocalPosition(Transform parent, string childName, Vector3 localPosition)
-    {
-        var child = FindChildStartingWith(parent, childName);
-        if (child == null)
-            return;
-
-        child.localPosition = localPosition;
+        HudReadability.Add(panel, true);
     }
 }

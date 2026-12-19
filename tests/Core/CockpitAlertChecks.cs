@@ -4,29 +4,6 @@ internal static class CockpitAlertChecks
 {
     internal static void Run(Action<string, Action> check, Action<bool> yes)
     {
-        check("Threat clock bearings preserve forward, aft and both sides across all sectors", () =>
-        {
-            for (var hour = 0; hour < 12; hour++)
-                foreach (var offset in new[] { -14.9, 0, 14.9 })
-                {
-                    var angle = (hour * 30 + offset) * Math.PI / 180;
-                    yes(CockpitAlertMath.Clock((float)Math.Sin(angle), (float)Math.Cos(angle)) == (hour == 0 ? 12 : hour));
-                }
-        });
-        check("Threat scope retains rear bearings and never presents radius as distance", () =>
-        {
-            foreach (var distance in new[] { .01f, 1, 1000, 100000 })
-            {
-                var rear = CockpitAlertMath.Scope(0, -distance, 70);
-                yes(rear == (0, -70));
-                var right = CockpitAlertMath.Scope(distance, 0, 70);
-                yes(right == (70, 0));
-                var oblique = CockpitAlertMath.Scope(distance, -distance, 70);
-                yes(Math.Abs(oblique.x - 49.497475f) < .001 && Math.Abs(oblique.y + 49.497475f) < .001);
-            }
-            yes(CockpitAlertMath.Scope(0, 0, 70) == (0, 0));
-            yes(CockpitAlertMath.Scope(float.NaN, 0, 70) == (0, 0));
-        });
         check("Compact feed keeps newest entries, strips size markup and handles expiry to empty", () =>
         {
             yes(CockpitAlertMath.LatestFeed("old\n<color=red>one</color>\n<size=400>two</size>\nthree") == "one\ntwo\nthree");
@@ -44,9 +21,10 @@ internal static class CockpitAlertChecks
             yes(CockpitFeedPresentation.Choose(true, true, true, true, true, false) == CockpitFeedMode.Cockpit);
             yes(CockpitFeedPresentation.Choose(true, true, true, false, true, false) == CockpitFeedMode.Native);
         });
-        check("Expanded recovery interfaces keep compact notifications; living cockpit menus retain native history", () =>
+        check("Expanded interfaces hide the compact copy while retaining native suppression", () =>
         {
-            yes(CockpitFeedPresentation.Choose(true, true, false, false, true, true) == CockpitFeedMode.Recovery);
+            yes(CockpitFeedPresentation.Choose(true, true, false, false, true, true) == CockpitFeedMode.Native);
+            yes(CockpitFeedPresentation.SuppressNative(true, true, true));
             yes(CockpitFeedPresentation.Choose(true, true, true, false, true, true) == CockpitFeedMode.Recovery);
             yes(CockpitFeedPresentation.Choose(true, true, false, true, true, false) == CockpitFeedMode.Native);
         });
@@ -80,8 +58,8 @@ internal static class CockpitAlertChecks
                 // Test full panel bounds, not only the text's origin: even the
                 // largest panel must leave the forward aiming region clear.
                 yes(float.IsFinite(p.scale) && p.scale > 0 && p.z > 0);
-                yes(p.x + 520 * p.scale * .5f < -.1f);
-                yes(p.y + 300 * p.scale * .5f < -.1f);
+                yes(p.x + 460 * p.scale * .5f < -.1f);
+                yes(p.y + 110 * p.scale * .5f < -.1f);
                 yes(p.x == normal.x && p.y == normal.y && p.z == normal.z);
             }
             yes(CockpitFeedPresentation.ViewPlacement(float.NaN) == normal);

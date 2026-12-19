@@ -1,4 +1,5 @@
 using System.Reflection;
+using NOVR.VrUi.HarmonyPatches;
 using NOVR.VrUi.SpecialBehavior;
 using UnityEngine;
 using UnityEngine.UI;
@@ -9,61 +10,74 @@ void Near(float value, float expected, string message) => Check(MathF.Abs(value 
 void Invoke(object target, string method) => target.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(target, null);
 Image Backplate(GameObject panel) => panel.GetComponentsInChildren<Image>(true).Single(i => i.gameObject.name == "NOVR status backplate");
 
-var hud = new GameObject("Flight HUD");
-hud.AddComponent<FlightHud>();
-var panel = new GameObject("TopRightPanel", typeof(RectTransform));
-panel.transform.SetParent(hud.transform, false);
-var group = panel.AddComponent<CanvasGroup>();
-group.alpha = .42f;
-group.interactable = false;
-HudReadability.Add(panel.transform, false);
-var readability = panel.GetComponent<HudReadability>()!;
-Invoke(readability, "LateUpdate");
-Near(group.alpha, .42f, "Native opacity survives ordinary readability update");
-Check(panel.Components.OfType<CanvasGroup>().Count() == 1, "Existing CanvasGroup is reused");
-var presentation = hud.AddComponent<Fs20HudPresentation>();
-CockpitStatusSources.Empty.Add(panel.transform);
-Invoke(presentation, "LateUpdate");
-Near(group.alpha, 0, "Emptied status source is hidden through the existing group");
-Check(!Backplate(panel).enabled, "Emptied source backplate is hidden");
-Invoke(readability, "LateUpdate");
-Near(group.alpha, 0, "Next readability update cannot reveal emptied source");
-// Panels are registered when made readable; the presentation never searches
-// the HUD for them, yet adopts one added later and ignores another HUD's.
-var late = new GameObject("LowerLeftPanel", typeof(RectTransform));
-late.transform.SetParent(hud.transform, false);
-var lateGroup = late.AddComponent<CanvasGroup>();
-lateGroup.alpha = .7f;
-HudReadability.Add(late.transform, false);
-var foreign = new GameObject("TopRightPanel", typeof(RectTransform));
-foreign.transform.SetParent(new GameObject("Another HUD").transform, false);
-var foreignGroup = foreign.AddComponent<CanvasGroup>();
-foreignGroup.alpha = .8f;
-HudReadability.Add(foreign.transform, false);
-CockpitStatusSources.Empty.Add(late.transform);
-CockpitStatusSources.Empty.Add(foreign.transform);
-Invoke(presentation, "LateUpdate");
-Near(lateGroup.alpha, 0, "A status panel made readable later is adopted on the next frame");
-Near(foreignGroup.alpha, .8f, "A status panel on another HUD is left alone");
-var versionBefore = HudReadability.PanelsVersion;
-HudReadability.Add(late.transform, true);
-Check(HudReadability.PanelsVersion == versionBefore && HudReadability.Panels.Count(known => known == late.GetComponent<HudReadability>()) == 1,
-    "Making a panel readable twice registers it once");
-CockpitStatusSources.Empty.Remove(late.transform);
-CockpitStatusSources.Empty.Remove(foreign.transform);
-Invoke(presentation, "LateUpdate");
-Near(lateGroup.alpha, .7f, "A panel whose sources returned gets its native opacity back");
-Invoke(presentation, "OnDisable");
-Near(group.alpha, .42f, "Releasing suppression restores original alpha rather than one");
-Check(panel.Components.OfType<CanvasGroup>().Count() == 1, "Presentation never creates a second group");
-Invoke(readability, "OnDisable");
-Check(group.blocksRaycasts && !group.interactable, "Disabling readability restores native input settings");
-Near(group.alpha, .42f, "Disabling restores native opacity");
-readability.enabled = false;
-readability.SetWidgetSourcesMoved(false);
-Near(group.alpha, .42f, "Parent release after child disable preserves native opacity");
-Invoke(readability, "OnDestroy");
-Check(!group.Destroyed, "Borrowed native CanvasGroup is not destroyed");
+var initialXr = UnityEngine.XR.XRSettings.enabled;
+foreach (var filled in new[] { true, false })
+{
+    var root = new GameObject(filled ? "FormationPanel" : "MFD_MapOptions", typeof(RectTransform), typeof(Image));
+    var backing = root.GetComponent<Image>();
+    backing.fillCenter = filled;
+    var screen = root.AddComponent<MFDScreen>();
+    var display = new GameObject("DisplayPanel", typeof(RectTransform), typeof(Image));
+    display.transform.SetParent(root.transform, false);
+    screen.displayPanel = display;
+    var buttons = new GameObject("Panel_Buttons");
+    buttons.transform.SetParent(display.transform, false);
+    UnityEngine.XR.XRSettings.enabled = true;
+    // Match level2's GRP screen: inactive flag, active backing and child,
+    // absent from VirtualMFD.leftScreens, so no CloseScreen call at startup.
+    ClosedMfdBorderPatch.Started.Postfix(screen);
+    var guard = root.GetComponent<ClosedMfdBorder>();
+    Check(!backing.enabled && !display.activeSelf && !buttons.activeInHierarchy && screen.isActiveAndEnabled,
+        "An unregistered closed MFD hides its sheet and live controls on startup without disabling the selector");
+    UnityEngine.XR.XRSettings.enabled = false;
+    Invoke(guard, "LateUpdate");
+    Check(backing.enabled && buttons.activeInHierarchy, "XR exit restores an initially active child");
+    UnityEngine.XR.XRSettings.enabled = true;
+    Invoke(guard, "LateUpdate");
+    display.SetActive(true);
+    Invoke(guard, "LateUpdate");
+    Check(!buttons.activeInHierarchy, "A closed screen stays hidden after a native list refresh");
+    screen.CloseScreen(default);
+    ClosedMfdBorderPatch.Close.Postfix(screen);
+    UnityEngine.XR.XRSettings.enabled = false;
+    guard.Refresh();
+    Check(backing.enabled && !display.activeSelf, "XR exit respects a subsequent native close");
+    UnityEngine.XR.XRSettings.enabled = true;
+    guard.Refresh();
+    Check(!backing.enabled && !buttons.activeInHierarchy && root.activeSelf,
+        "Ordinary closed MFD pages remain hidden");
+    screen.ShowScreen(default);
+    guard.Refresh();
+    Check(backing.enabled && buttons.activeInHierarchy, "Opening a map side screen restores the backing and controls");
+    screen.CloseScreen(default);
+    guard.Refresh();
+    UnityEngine.XR.XRSettings.enabled = false;
+    Invoke(guard, "LateUpdate");
+    Check(backing.enabled, "Leaving VR returns ownership of the screen to the game");
+    backing.enabled = false;
+    UnityEngine.XR.XRSettings.enabled = true;
+    guard.Refresh();
+    Invoke(guard, "OnDisable");
+    Check(!backing.enabled, "Disabling the guard preserves an originally disabled image");
+    var wrapper = new GameObject("Layout");
+    wrapper.transform.SetParent(root.transform, false);
+    display.transform.SetParent(wrapper.transform, false);
+    backing.enabled = true;
+    display.SetActive(true);
+    Invoke(guard, "OnEnable");
+    Check(!backing.enabled && !display.activeSelf && root.activeSelf, "A re-enabled nested closed display is hidden before its first render");
+    UnityEngine.XR.XRSettings.enabled = false;
+    guard.Refresh();
+    Check(backing.enabled && display.activeSelf, "The nested screen's original state survives XR exit");
+    screen.displayPanel = root;
+    UnityEngine.XR.XRSettings.enabled = true;
+    guard.Refresh();
+    Check(root.activeSelf, "A screen that references itself cannot disable the selector root");
+    guard.Refresh(nativeClosed: true);
+    UnityEngine.XR.XRSettings.enabled = false;
+    guard.Refresh();
+}
+UnityEngine.XR.XRSettings.enabled = initialXr;
 
 var lower = new GameObject("LowerLeftPanel", typeof(RectTransform));
 var lowerGroup = lower.AddComponent<CanvasGroup>();
@@ -85,10 +99,9 @@ incoming.transform.SetParent(threats.transform, false);
 Invoke(lowerReadability, "LateUpdate");
 Check(Backplate(lower).enabled, "Unreplaced native missile fallback retains optional contrast");
 Near(lowerGroup.alpha, .6f, "Incoming native missile restores original alpha");
-CockpitAlerts.Active = true;
 Invoke(lowerReadability, "LateUpdate");
-Check(!Backplate(lower).enabled, "Compact missile replacement suppresses old backing");
-CockpitAlerts.Active = false;
+Check(Backplate(lower).enabled && threats.activeInHierarchy && incoming.activeInHierarchy,
+    "The native missile list remains visible with the kill feed enabled");
 incoming.transform.SetParent(null, false);
 var map = new GameObject("DynamicMap");
 map.AddComponent<DynamicMap>();
@@ -126,36 +139,6 @@ Check(inputWrites == (stableGroup.RaycastWrites, stableGroup.InteractionWrites),
 stableLease.Release();
 Near(stableGroup.alpha, .65f, "Release still restores the borrowed native opacity");
 Check(!stableGroup.Destroyed && stableGroup.blocksRaycasts && stableGroup.interactable, "Borrowed native input state and ownership survive release");
-
-var weapon = new GameObject("weaponPanel", typeof(RectTransform));
-var safety = new GameObject("weaponDisabled", typeof(RectTransform), typeof(Image));
-safety.transform.SetParent(weapon.transform, false);
-var safetyImage = safety.GetComponent<Image>()!;
-safetyImage.color = new Color(.689f, .689f, .689f, .8f);
-var safetyGroup = safety.AddComponent<CanvasGroup>();
-safetyGroup.alpha = .63f;
-var indicator = new NativeWeaponSafetyIndicator(safetyImage, (RectTransform)weapon.transform);
-var label = weapon.GetComponentsInChildren<Text>(true).Single();
-Check(label.enabled && label.text == "SAFE", "Native safety-on is visible as compact SAFE text");
-Near(safetyGroup.alpha, 0, "Only the native grey safety image is hidden");
-Check(safetyImage.enabled, "Native safety enabled state is preserved");
-Near(safetyImage.color.a, .8f, "Native safety color is not overwritten");
-Check(label.rectTransform.sizeDelta.x == 68 && label.rectTransform.sizeDelta.y == 24, "Safety label is compact, not a full-panel grey overlay");
-safetyImage.enabled = false;
-indicator.Refresh();
-Check(!label.enabled && !safetyImage.enabled, "Native safety-off removes SAFE without altering game state");
-safetyImage.enabled = true;
-indicator.Refresh();
-Check(label.enabled, "Safety-on becomes visible again");
-safety.activeSelf = false;
-indicator.Refresh();
-Check(!label.enabled, "Inactive native safety suppresses the label");
-safety.activeSelf = true;
-indicator.Refresh();
-indicator.Release();
-Near(safetyGroup.alpha, .63f, "Releasing widget restores exact native safety opacity");
-Check(!safetyGroup.Destroyed && safetyImage.enabled, "Release preserves native group and current safety state");
-Check(label.gameObject.Destroyed, "Temporary safety label is removed on restore");
 
 var nativeFlight = new GameObject("Flight HUD");
 var flightCanvas = nativeFlight.AddComponent<Canvas>();
@@ -230,7 +213,7 @@ Check(!fallback.GetComponent<CanvasRenderer>().cull, "Background-only suppressio
 backgroundHide.Release();
 backgroundHide.Release();
 
-assertions += CockpitAlerts.RunThreatChecks();
+assertions += KillFeedChecks.Run();
 assertions += NotificationChecks.Run();
 assertions += GameMenuBackdropChecks.Run();
-Console.WriteLine($"HUD status checks passed: {assertions} assertions (source-linked draw suppression, ownership, recovery and threat refresh).");
+Console.WriteLine($"HUD status checks passed: {assertions} assertions (source-linked draw suppression, ownership, recovery and kill feed).");

@@ -27,6 +27,7 @@ internal static class PlayerSettings
         Metric, Imperial
     }
     internal static UnitSystem unitSystem;
+    internal static int hudWeapons;
     internal static bool cinematicMode, debugVis;
     internal static bool FailApply, FailLoad;
     internal static Action? OnApplyOptions;

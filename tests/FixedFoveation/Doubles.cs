@@ -7,7 +7,9 @@ public sealed class ConfigFile
 
     public void Seed<T>(string section, string key, T value) => _entries[(section, key)] = new ConfigEntry<T>(value);
 
-    public ConfigEntry<T> Bind<T>(string section, string key, T value, string description)
+    public ConfigEntry<T> Bind<T>(string section, string key, T value, string description) =>
+        Bind(section, key, value, new ConfigDescription(description));
+    public ConfigEntry<T> Bind<T>(string section, string key, T value, ConfigDescription description)
     {
         BoundKeys.Add((section, key));
         if (_entries.TryGetValue((section, key), out var existing))
@@ -20,5 +22,14 @@ public sealed class ConfigFile
 
 public sealed class ConfigEntry<T>(T value)
 {
-    public T Value { get; set; } = value;
+    private T _value = value;
+    public int Writes;
+    public T Value
+    {
+        get => _value;
+        set { Writes++; _value = value; }
+    }
 }
+
+public sealed record ConfigDescription(string Description, object? AcceptableValues = null);
+public sealed record AcceptableValueRange<T>(T MinValue, T MaxValue);

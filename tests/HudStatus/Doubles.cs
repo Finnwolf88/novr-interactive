@@ -2,6 +2,22 @@
 // reject duplicate CanvasGroups as the live player does; opacity must restore.
 using System.Reflection;
 
+public sealed class MFDScreen : UnityEngine.MonoBehaviour
+{
+    public bool isActive;
+    public UnityEngine.GameObject displayPanel = null!;
+    public void CloseScreen(UnityEngine.Vector3 position)
+    {
+        displayPanel.SetActive(false);
+        isActive = false;
+    }
+    public void ShowScreen(UnityEngine.Vector3 position)
+    {
+        displayPanel.SetActive(true);
+        isActive = true;
+    }
+}
+
 namespace UnityEngine
 {
     public class Object
@@ -91,7 +107,8 @@ namespace UnityEngine
         internal readonly List<Transform> Children = new();
         public Transform? parent;
         public Vector3 localPosition, position, localScale = Vector3.one;
-        public Quaternion localRotation;
+        public Quaternion localRotation, rotation;
+        public void SetPositionAndRotation(Vector3 p, Quaternion q) { position = p; rotation = q; }
         public int childCount => Children.Count;
         public void SetParent(Transform? value, bool preserveWorld)
         {
@@ -116,12 +133,12 @@ namespace UnityEngine
     }
     public class RectTransform : Transform
     {
-        public Vector2 sizeDelta, anchorMin, anchorMax, offsetMin, offsetMax, anchoredPosition;
-        public Rect rect => new() { xMax = 0, yMax = 0 };
+        public Vector2 sizeDelta, anchorMin, anchorMax, offsetMin, offsetMax, anchoredPosition, pivot;
+        public Rect rect => new() { xMax = 0, yMax = 0, width = sizeDelta.x, height = sizeDelta.y };
     }
     public struct Rect
     {
-        public float xMax, yMax;
+        public float xMax, yMax, width, height;
     }
     public struct Vector2
     {
@@ -155,6 +172,7 @@ namespace UnityEngine
     }
     public struct Quaternion
     {
+        public static Quaternion identity => default;
     }
     public struct Color
     {
@@ -197,8 +215,11 @@ namespace UnityEngine
             }
         }
     }
+    public enum RenderMode { WorldSpace }
     public class Canvas : MonoBehaviour
     {
+        public RenderMode renderMode;
+        public Camera? worldCamera;
         public static event Action? willRenderCanvases;
         public static void Render() => willRenderCanvases?.Invoke();
     }
@@ -219,15 +240,17 @@ namespace UnityEngine
     }
     public static class Resources
     {
-        public static T GetBuiltinResource<T>(string path) where T : new() => new();
+        public static T GetBuiltinResource<T>(string name) where T : new() =>
+            typeof(T) == typeof(Font) && name != "LegacyRuntime.ttf" ? throw new System.ArgumentException(name) : new T();
     }
     public static class Mathf
     {
+        public static float Min(float a, float b) => MathF.Min(a, b);
         public static float Max(float a, float b) => MathF.Max(a, b); public static float Clamp01(float value) => Math.Clamp(value, 0, 1);
     }
     public static class Time
     {
-        public static float unscaledTime, timeSinceLevelLoad;
+        public static float unscaledTime, timeSinceLevelLoad, timeScale = 1;
     }
     [AttributeUsage(AttributeTargets.Class)]
     public sealed class DefaultExecutionOrder : Attribute
@@ -258,6 +281,7 @@ namespace UnityEngine.UI
     }
     public class Image : Graphic
     {
+        public bool fillCenter;
     }
     public class Text : Graphic
     {
@@ -280,10 +304,10 @@ namespace UnityEngine.UI
 }
 public class ThreatList : UnityEngine.Component
 {
-    public readonly Dictionary<int, ThreatItem> Items = new();
 }
 public class DynamicMap : UnityEngine.Component
 {
+    public static bool mapMaximized;
 }
 public class FlightHud : UnityEngine.Component
 {
@@ -297,23 +321,40 @@ namespace NOVR
     public sealed class ModConfiguration
     {
         public static ModConfiguration Instance { get; } = new();
+        internal readonly VrUi.SpecialBehavior.CockpitAlertSettings CockpitAlerts = new();
         public Setting<float> HudPanelDistance = new(3), HudPanelScale = new(1);
         public Setting<bool> HudContrast = new(true), HudDeclutter = new(true);
     }
     public static class APIBus
     {
+        public static UnityEngine.Camera? MainCamera = new UnityEngine.GameObject("Main").AddComponent<UnityEngine.Camera>();
         public static UnityEngine.Camera CockpitHudCamera = new UnityEngine.GameObject("Camera").AddComponent<UnityEngine.Camera>();
     }
 }
 namespace NOVR.VrUi.SpecialBehavior
 {
-    internal static class CockpitHudWidgets
+    internal sealed class CockpitHudWidgets
     {
-        internal static bool MapOwned; internal static bool Owns(string id) => id == "map" && MapOwned;
-    }
-    internal static class CockpitStatusSources
-    {
-        internal static readonly HashSet<UnityEngine.Transform> Empty = new();
-        internal static bool EmptiedStatusPanel(UnityEngine.Transform panel) => Empty.Contains(panel);
+        internal static bool MapOwned, Visible = true, HasFeed;
+        internal static Aircraft? CurrentAircraft;
+        internal static CockpitHudWidgets? Instance = new();
+        internal static UnityEngine.RectTransform? Slot;
+        internal static readonly List<string> Queries = new();
+        internal static UnityEngine.Vector2 Size(string id) => id == "feed" ? new(460, 110) : throw new ArgumentException(id);
+        internal static bool Owns(string id) => id == "map" ? MapOwned : id == "feed" && Slot != null;
+        internal static bool IsVisible(string id) => Owns(id) && Visible;
+        internal static bool TryGetContent(string id, out UnityEngine.RectTransform slot)
+        {
+            Queries.Add(id);
+            slot = Slot!;
+            return Owns(id);
+        }
+        internal static void SetHasContent(string id, bool value)
+        {
+            Queries.Add(id);
+            if (id == "feed") HasFeed = value;
+        }
+        internal HudWidgetPose GetCockpitPose(string id) => HudWidgetProfiles.FactoryDefaults[id];
+        internal static float GetTextScale(string id) => HudWidgetProfiles.FactoryDefaults[id].TextScale;
     }
 }

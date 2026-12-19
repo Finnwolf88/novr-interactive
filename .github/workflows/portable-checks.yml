@@ -39,6 +39,7 @@ jobs:
             /NOVR.Installer/Models/
             /NOVR.Installer/Services/
             /NOVR.Installer/ViewModels/
+            /NOVR.Patcher/Patcher.cs
             /NOVR.Patcher/PayloadFile.cs
             /NOVR.Patcher/PluginPresence.cs
             /NOVR.Patcher/ManagedPayloadUpgrade.cs

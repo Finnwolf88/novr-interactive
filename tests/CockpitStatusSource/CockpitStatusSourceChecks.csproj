@@ -7,16 +7,11 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../NOVR/VrUi/Hud/LegacyWeaponIndicators.cs" Link="LegacyWeaponIndicators.cs" />
+    <Compile Include="../../NOVR/Compatibility/GameField.cs" Link="GameField.cs" />
+    <Compile Include="../Shared/FieldRefDouble.cs" Link="FieldRefDouble.cs" />
     <Compile Include="../../NOVR/VrUi/Status/CockpitStatusSources.cs" Link="CockpitStatusSources.cs" />
     <Compile Include="../../NOVR/VrUi/Shared/BorrowedLayers.cs" Link="BorrowedLayers.cs" />
-    <Compile Include="../../NOVR/VrUi/Shared/HudHierarchy.cs" Link="HudHierarchy.cs" />
-    <Compile Include="../../NOVR/VrUi/Status/AuxiliaryGaugeBounds.cs" Link="AuxiliaryGaugeBounds.cs" />
-    <Compile Include="../../NOVR/VrUi/Status/CockpitAuxiliarySources.cs" Link="CockpitAuxiliarySources.cs" />
-    <Compile Include="../../NOVR/VrUi/Status/WingGaugeEditPreview.cs" Link="WingGaugeEditPreview.cs" />
-    <Compile Include="../../NOVR/VrUi/Status/CockpitInstructionSources.cs" Link="CockpitInstructionSources.cs" />
-    <Compile Include="../../NOVR/VrUi/Status/CockpitTextPresentation.cs" Link="CockpitTextPresentation.cs" />
-    <Compile Include="../../NOVR/VrUi/Shared/HudGraphicVisibilityLease.cs" Link="HudGraphicVisibilityLease.cs" />
     <Compile Include="../../NOVR/VrUi/Shared/HudCanvasGroupLease.cs" Link="HudCanvasGroupLease.cs" />
-    <Compile Include="../../NOVR/VrUi/Hud/NativeWeaponSafetyIndicator.cs" Link="NativeWeaponSafetyIndicator.cs" />
   </ItemGroup>
 </Project>

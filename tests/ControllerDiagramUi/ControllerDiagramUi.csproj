@@ -3,6 +3,7 @@
   <ItemGroup>
     <Compile Include="../../NOVR/VrUi/Bindings/ControllerBindingPanel.cs" Link="ControllerBindingPanel.cs" />
     <Compile Include="../../NOVR/VrUi/Bindings/ControllerBindingPanelView.cs" Link="ControllerBindingPanelView.cs" />
+    <Compile Include="../../NOVR/VrUi/Bindings/ControllerLayoutReview.cs" Link="ControllerLayoutReview.cs" />
     <Compile Include="../../NOVR/VrUi/Bindings/ControllerDiagramView.cs" Link="ControllerDiagramView.cs" />
     <Compile Include="../../NOVR/VrUi/Bindings/ControllerDiagramLayout.cs" Link="ControllerDiagramLayout.cs" />
     <Compile Include="../../NOVR/VrUi/Bindings/ControllerDiagramActivity.cs" Link="ControllerDiagramActivity.cs" />

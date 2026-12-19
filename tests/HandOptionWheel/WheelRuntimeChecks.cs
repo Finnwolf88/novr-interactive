@@ -33,7 +33,7 @@ internal static class WheelRuntimeChecks
             // These stale flight reservations must not strand a dead player.
             GameManager.flightControlsEnabled = false;
             MotionFlightController.Instance = new() { StickHeld = true, ThrottleHeld = true };
-            CockpitMapInteraction.Reserves = HelmetNightVision.Owns = true;
+            HelmetNightVision.Owns = true;
             using var wheel = new Wheel();
             wheel.Open(left);
             check(NativeHandOptionWheel.IsOpen && NativeHandOptionWheel.OwnsHand(left) && !NativeHandOptionWheel.OwnsHand(!left),
@@ -75,6 +75,27 @@ internal static class WheelRuntimeChecks
             check(GameplayUI.GameIsPaused && GameMenuChecks.Events.Last() == "native pause",
                 "The other standalone sector invokes the actual native Game Menu entry point.");
             check(Warnings.Count == 0, "Standalone opening and handoff complete without failure warnings.");
+        }
+
+        foreach (var leftHanded in new[] { true, false })
+        {
+            Reset();
+            GameManager.Aircraft = new();
+            SceneSingleton<RadialMenuMain>.i = new LeaseChecks.Fixture().Native;
+            ModConfiguration.Instance.MotionControls.LeftHanded.Value = leftHanded;
+            var controls = MotionFlightController.Instance!;
+            controls.StickHeld = controls.ThrottleHeld = true;
+            using var wheel = new Wheel();
+            wheel.Open(leftHanded);
+            check(!NativeHandOptionWheel.IsOpen && !NativeHandOptionWheel.OwnsHand(leftHanded),
+                "Gripping the flight stick leaves the click available to gaze targeting");
+            wheel.Open(!leftHanded);
+            check(!NativeHandOptionWheel.IsOpen, "Gripped throttle click stays available to flight controls");
+            controls.ThrottleHeld = false;
+            wheel.Open(!leftHanded);
+            check(wheel.Lease != null && NativeHandOptionWheel.OwnsHand(!leftHanded) &&
+                  !NativeHandOptionWheel.OwnsHand(leftHanded) && controls.StickHeld,
+                "A free throttle hand opens the flight wheel while the stick hand keeps flying");
         }
 
         foreach (var left in new[] { true, false })
@@ -623,7 +644,7 @@ internal static class WheelRuntimeChecks
         ControllerActions.MapBlocked = false;
         ControllerActions.OnToggleMap = null;
         CursorManager.Flags = CursorFlags.None;
-        CockpitLayout.Active = CockpitHudWidgets.Editing = CockpitMapInteraction.Reserves = HelmetNightVision.Owns = false;
+        CockpitLayout.Active = CockpitHudWidgets.Editing = HelmetNightVision.Owns = false;
         WristMenu.IsOpen = false;
         WristMenu.Available = true;
         GameplayUI.GameIsPaused = false;

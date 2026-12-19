@@ -27,6 +27,7 @@
     <Compile Include="../../NOVR/Feedback/StickLimitFeedback.cs" Link="StickLimitFeedback.cs" />
     <Compile Include="../../NOVR/Feedback/StickMotionFeedback.cs" Link="StickMotionFeedback.cs" />
     <Compile Include="../../NOVR/Feedback/HandleReachFeedback.cs" Link="HandleReachFeedback.cs" />
+    <Compile Include="../../NOVR/Feedback/ThrottleDetentFeedback.cs" Link="ThrottleDetentFeedback.cs" />
     <Compile Include="../../NOVR/Feedback/ThrottleSlideFeedback.cs" Link="ThrottleSlideFeedback.cs" />
     <Compile Include="../../NOVR/FlightControls/ThrottleBindingProfiles.cs" Link="ThrottleBindingProfiles.cs" />
     <Compile Include="../../NOVR/Input/ControllerButtonNames.cs" Link="ControllerButtonNames.cs" />

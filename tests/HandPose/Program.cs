@@ -5,9 +5,34 @@ var checks = 0;
 void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); checks++; }
 void Near(Vector3 a, Vector3 b, string message, float tolerance = .00001f) => Check((a - b).magnitude <= tolerance, message);
 void SameRotation(Quaternion a, Quaternion b, string message) => Check(Quaternion.Angle(a, b) < .08f, message);
+StickPoseChecks.Run(Check);
+ArticulationChecks.Run(Check);
+ContactChecks.Run(Check);
 GloveBoneChecks.Run(Check);
 GloveResourceChecks.Run(Check);
 SleeveResourceChecks.Run(Check);
+{
+    var pilot = new GameObject("helmetCamPoint").transform;
+    var leftStick = new GameObject("joystick_L").transform;
+    var rightStick = new GameObject("joystick_R").transform;
+    leftStick.position = new Vector3(-.463f, -.821f, 1.116f);
+    rightStick.position = new Vector3(.463f, -.821f, 1.116f);
+    pilot.position = new Vector3(-.45f, .22f, .535f);
+    var sources = new List<Transform> { rightStick, leftStick };
+    NativeControlSelection.LimitToPilotStick(sources, true, 3, pilot);
+    Check(sources.SequenceEqual(new[] { leftStick }), "C-75 replacement would suppress the copilot stick.");
+    pilot.position = new Vector3(.45f, .22f, .535f);
+    sources.Add(rightStick);
+    NativeControlSelection.LimitToPilotStick(sources, true, 3, pilot);
+    Check(sources.SequenceEqual(new[] { rightStick }), "A right-seat viewpoint must select the right stick.");
+    sources.Add(leftStick);
+    NativeControlSelection.LimitToPilotStick(sources, false, 3, pilot);
+    Check(sources.Count == 2, "Multi-crew throttle sources were filtered.");
+    NativeControlSelection.LimitToPilotStick(sources, true, 1, pilot);
+    Check(sources.Count == 2, "Single-seat stick sources were filtered.");
+    NativeControlSelection.LimitToPilotStick(sources, true, 3, null);
+    Check(sources.Count == 0, "Missing seat anchor must leave both native sticks visible.");
+}
 foreach (var collectiveAircraft in new[] { false, true })
 {
     Check(NativeControlSelection.Source(true, collectiveAircraft) == "SmallFighter1", "Helicopter stick lost the shared FS20 model");
@@ -17,7 +42,7 @@ foreach (var collectiveAircraft in new[] { false, true })
     Check(NativeControlSelection.FittedFs20(false, collectiveAircraft, true) == !collectiveAircraft, "Collective incorrectly received the FS20 throttle pose");
 }
 foreach (var left in new[] { false, true })
-    foreach (var fps in new[] { 45, 72, 90, 120 })
+    foreach (var fps in new[] { 45, 72, 90, 120, 144 })
     {
         Time.unscaledTime = 0;
         Time.unscaledDeltaTime = 1f / fps;
@@ -26,10 +51,13 @@ foreach (var left in new[] { false, true })
         using var glove = new RiggedGlove(left, tracking, new Material(), default);
         var sample = new ControllerSample { Valid = true, Position = new Vector3(.15f, -.1f, .2f), Rotation = Quaternion.Euler(12, 30, 9), HasAimPose = true, AimRotation = Quaternion.Euler(12, 30, 9) * Quaternion.Euler(42.8091f, 0, 0), Profile = ControllerHardwareProfile.SteamFrame };
         var grip = new Pose(new Vector3(3.1f, 1.25f, -3.6f), Quaternion.Euler(10, -15, 7));
+        Pose? TrackingPose(Pose? world) => world.HasValue
+            ? new Pose(tracking.InverseTransformPoint(world.Value.position), Quaternion.Inverse(tracking.rotation) * world.Value.rotation)
+            : null;
         void Frame(Pose? attachment = null, bool stick = false, bool collective = false, Pose? cornerPinch = null, bool pointing = false)
         {
             Time.unscaledTime += Time.unscaledDeltaTime;
-            glove.Pose(sample, attachment, stick, collective, cornerPinch, pointing);
+            glove.Pose(sample, TrackingPose(attachment), stick, collective, TrackingPose(cornerPinch), pointing);
         }
         void Settle(Pose? attachment = null, bool stick = false, bool collective = false, Pose? cornerPinch = null, bool pointing = false)
         {
@@ -122,6 +150,7 @@ foreach (var left in new[] { false, true })
         // only the fingers change, and the wrist remains freely tracked.
         Settle(pointing: true);
         CheckFree();
+        Near(glove.Renderer.bones[GloveBones.IndexTip].position, rawTip, "Visible pointing finger missed the tracked target");
         Near(glove.FreeTouchPoint(sample, true), rawTip, "Inline pointing changed raw fingertip hit testing");
         var beforeSliderReach = sample.Position;
         sample.Position += new Vector3(.01f, .02f, .03f);
@@ -349,6 +378,6 @@ foreach (var profile in new[] { ControllerHardwareProfile.SteamFrame, Controller
             sample.AimRotation = aimed;
             SameRotation(FreeHandPose.Rotation(sample, adjustment), aimed * Quaternion.Euler(adjustment), "Independent hand alignment correction was lost");
         }
-Console.WriteLine($"{checks} hand pose checks passed at 45/72/90/120 Hz on both glove rigs.");
+Console.WriteLine($"{checks} hand pose checks passed at 45/72/90/120/144 Hz on both glove rigs.");
 Console.WriteLine("Standalone transform/math checks only: Unity rendering and headset comfort remain unverified.");
 CollectiveChecks.Run(args);

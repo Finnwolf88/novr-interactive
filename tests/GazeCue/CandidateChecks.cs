@@ -9,7 +9,7 @@ internal static class CandidateChecks
     {
         var image = new GameObject("Native unit marker").AddComponent<Image>();
         image.transform.position = position;
-        return new HUDUnitMarker { unit = new Unit(), image = image };
+        return new HUDUnitMarker { unit = new Unit(), image = image, _transform = image.transform };
     }
     internal static CombatHUD Hud(params HUDUnitMarker[] markers)
     {
@@ -27,6 +27,8 @@ internal static class CandidateChecks
         ModConfiguration.Instance.LookCue.LockPriority.Value = GazeLockPriority.UnitsBeforeMissiles;
         ModConfiguration.Instance.LookCue.FriendlyUnits.Value = false;
         DynamicMap.FriendlyFactions.Clear();
+        BootHandler.IsBooting = false;
+        SceneSingleton<CombatHUD>.i = new CombatHUD();
         SceneSingleton<TargetListSelector>.i = new TargetListSelector();
         APIBus.CockpitHudCamera = new GameObject("Actual HUD camera").AddComponent<Camera>();
         UnityEngine.XR.XRSettings.enabled = true;
@@ -79,8 +81,6 @@ internal static class CandidateChecks
             (_, m) => m.unit!.disabled = true,
             (_, m) => m.image!.enabled = false,
             (_, m) => m.image!.gameObject.SetActive(false),
-            (_, m) => m.image!.canvasRenderer.Alpha = .01f,
-            (_, m) => m.image!.canvasRenderer.Alpha = float.NaN,
             (_, m) => SceneSingleton<TargetListSelector>.i!.Excluded.Add(m.unit!),
             (_, m) => m.image = null,
             (_, m) => m.unit = null
@@ -90,6 +90,17 @@ internal static class CandidateChecks
             check(TargetCueCandidates.Nearby(hud), "candidate exists before native eligibility changes");
             invalidate(hud, marker);
             check(!TargetCueCandidates.Nearby(hud), "selection, visibility and exclusions apply on every scan");
+        }
+
+        foreach (var stale in new[] { 0, .01f, float.NaN })
+        {
+            hud = Fresh(out marker);
+            marker.image!.canvasRenderer.Alpha = stale;
+            check(TargetCueCandidates.Nearby(hud) && TargetCueCandidates.Pick(hud) == marker,
+                "enabled native marker remains eligible before the canvas opacity rebuild");
+            marker.image.enabled = false;
+            check(!TargetCueCandidates.Nearby(hud) && TargetCueCandidates.Pick(hud) == null,
+                "disabled marker still fails both scans regardless of stale renderer state");
         }
 
         foreach (var scale in new[] { .01f, 1f, 100f })
@@ -155,8 +166,8 @@ internal static class CandidateChecks
         {
             h => h.aircraft = null,
             h => h.aircraft!.disabled = true,
-            h => h.targetDesignator = null!,
-            h => h.targetDesignator!.gameObject.SetActive(false),
+            h => h.isActiveAndEnabled = false,
+            h => h.drawUnitMarkers = false,
             _ => SceneSingleton<TargetListSelector>.i = null,
             _ => APIBus.CockpitHudCamera = null,
             _ => APIBus.CockpitHudCamera!.transform.position = new Vector3(float.NaN, 0, 0),

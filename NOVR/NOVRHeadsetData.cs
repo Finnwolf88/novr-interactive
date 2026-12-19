@@ -9,6 +9,28 @@ public class NOVRHeadsetData : NOVRBehaviour
 {
     private static Func<XRNode, Quaternion>? _trackingRotation;
     private static Func<XRNode, Vector3>? _trackingPosition;
+    internal static bool HasFullPose { get; private set; }
+    private static bool _seatOriginSet;
+    private static (CalibrationAxes axes, bool preserve)? _pendingTranslation, _pendingRotation;
+
+    // A runtime can keep publishing an orientation when its positional fix
+    // is gone. Never replace the last usable pose or calibrate against zero.
+    private static bool TryPose(out Vector3 position, out Quaternion rotation)
+    {
+        position = default;
+        rotation = Quaternion.identity;
+        if (!XRSettings.enabled || _trackingRotation == null || _trackingPosition == null)
+            return false;
+        var head = InputDevices.GetDeviceAtXRNode(XRNode.Head);
+        const InputTrackingState required = InputTrackingState.Position | InputTrackingState.Rotation;
+        if (!head.isValid || !head.TryGetFeatureValue(CommonUsages.isTracked, out var tracked) || !tracked ||
+            !head.TryGetFeatureValue(CommonUsages.trackingState, out var flags) || (flags & required) != required)
+            return false;
+        position = _trackingPosition(XRNode.CenterEye);
+        rotation = _trackingRotation(XRNode.CenterEye);
+        var length = rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z + rotation.w * rotation.w;
+        return length is > .5f and < 1.5f && position.sqrMagnitude < float.MaxValue;
+    }
     public static Vector3 TranslationAnchor
     {
         get; private set;
@@ -26,7 +48,7 @@ public class NOVRHeadsetData : NOVRBehaviour
     public static Quaternion Rotation
     {
         get; private set;
-    }
+    } = Quaternion.identity;
     public static Quaternion RotationCalibrationOffset { get; private set; } = Quaternion.identity;
     public static Quaternion RotationError => Quaternion.Inverse(RotationCalibrationOffset) * Rotation;
 
@@ -61,8 +83,13 @@ public class NOVRHeadsetData : NOVRBehaviour
     {
         if (_trackingPosition == null)
             return;
-        Vector3 currentError = -_trackingPosition(XRNode.CenterEye);
-        bool preserveNonCalibrated = overrideExistingInNonCalibratedAxes;
+        _pendingTranslation = (calibrationAxes, overrideExistingInNonCalibratedAxes);
+        UpdateTransform();
+    }
+
+    private static void ApplyTranslation(Vector3 position, CalibrationAxes calibrationAxes, bool preserveNonCalibrated)
+    {
+        Vector3 currentError = -position;
         TranslationCalibrationOffset = new Vector3(
             (calibrationAxes & CalibrationAxes.X) != 0 ? currentError.x : preserveNonCalibrated ? TranslationCalibrationOffset.x : 0,
             (calibrationAxes & CalibrationAxes.Y) != 0 ? currentError.y : preserveNonCalibrated ? TranslationCalibrationOffset.y : 0,
@@ -76,13 +103,36 @@ public class NOVRHeadsetData : NOVRBehaviour
     {
         if (_trackingRotation == null)
             return;
+        _pendingRotation = (calibrationAxes, overrideExistingInNonCalibratedAxes);
+        UpdateTransform();
+    }
+
+    internal static void Recenter()
+    {
+        // A cockpit transition must use one coherent sample for both offsets.
+        _pendingTranslation = (CalibrationAxes.All, false);
+        _pendingRotation = (CalibrationAxes.Yaw, false);
+        UpdateTransform();
+    }
+
+    // Acquiring positional tracking and entering aircraft may both fire, even
+    // after a momentary occlusion while leaning. Only establish the session
+    // origin once. Explicit centering can always replace it.
+    internal static void EnsureSeatOrigin()
+    {
+        if (_seatOriginSet || _pendingTranslation.HasValue) return;
+        _pendingTranslation = (CalibrationAxes.All, false);
+        UpdateTransform();
+    }
+
+    private static void ApplyRotation(Quaternion currentRotation, CalibrationAxes calibrationAxes, bool overrideExistingInNonCalibratedAxes)
+    {
         if (calibrationAxes == CalibrationAxes.None)
         {
             if (!overrideExistingInNonCalibratedAxes)
                 RotationCalibrationOffset = Quaternion.identity;
             return;
         }
-        var currentRotation = _trackingRotation(XRNode.CenterEye);
         if (calibrationAxes == CalibrationAxes.All)
         {
             RotationCalibrationOffset = Quaternion.Inverse(currentRotation);
@@ -134,6 +184,14 @@ public class NOVRHeadsetData : NOVRBehaviour
         UpdateTransform();
     }
 
+    protected override void OnDisable()
+    {
+        HasFullPose = false;
+        _seatOriginSet = false;
+        _pendingTranslation = _pendingRotation = null;
+        base.OnDisable();
+    }
+
     private void Update()
     {
         UpdateTransform();
@@ -144,12 +202,19 @@ public class NOVRHeadsetData : NOVRBehaviour
         UpdateTransform();
     }
 
-    private void UpdateTransform()
+    private static void UpdateTransform()
     {
-        if (_trackingRotation != null && _trackingPosition != null)
+        if (!XRSettings.enabled) _seatOriginSet = false;
+        HasFullPose = TryPose(out var position, out var rotation);
+        if (!HasFullPose) return;
+        if (_pendingTranslation is { } t)
         {
-            Translation = MapTrackingPosition(_trackingPosition(XRNode.CenterEye));
-            Rotation = RotationCalibrationOffset * _trackingRotation(XRNode.CenterEye);
+            ApplyTranslation(position, t.axes, t.preserve);
+            if (t.axes == CalibrationAxes.All) _seatOriginSet = true;
         }
+        if (_pendingRotation is { } r) ApplyRotation(rotation, r.axes, r.preserve);
+        _pendingTranslation = _pendingRotation = null;
+        Translation = MapTrackingPosition(position);
+        Rotation = RotationCalibrationOffset * rotation;
     }
 }

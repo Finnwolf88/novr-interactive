@@ -12,8 +12,8 @@ internal static class OffsetRayChecks
         CandidateChecks.ResetContext();
         var settings = ModConfiguration.Instance.LookCue;
         var camera = APIBus.CockpitHudCamera!;
-        var ring = GazeRingGraphic.Create(new GameObject("Cue canvas").transform).GetComponent<GazeRingGraphic>();
-        var refreshRing = typeof(GazeRingGraphic).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var canvas = new GameObject("Cue canvas").transform;
+        var ring = GazeRingGraphic.Create(canvas);
         var designator = new GameObject("Offset designator").AddComponent<NOVRTargetDesignatorBehavior>();
         var updateDesignator = typeof(NOVRTargetDesignatorBehavior).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance)!;
         foreach (var rotation in new[] { Quaternion.identity, Quaternion.Euler(27, 135, -32), Quaternion.Euler(-18, -165, 40) })
@@ -22,13 +22,11 @@ internal static class OffsetRayChecks
                 camera.transform.position = new Vector3(1200, -30, 700);
                 camera.transform.rotation = rotation;
                 settings.VerticalDegrees.Value = angle;
-                refreshRing.Invoke(ring, null);
+                ring.RefreshAppearance();
+                GazeCueRay.PlaceCanvas(canvas, camera.transform);
                 // Actual ring placement supplies the expected centre; do not
                 // duplicate the ray helper's settings/angle computation.
-                var renderedCentre = camera.transform.position + rotation * new Vector3(
-                    ring.rectTransform.anchoredPosition.x * GazeCueSettings.CanvasScale,
-                    ring.rectTransform.anchoredPosition.y * GazeCueSettings.CanvasScale,
-                    GazeCueSettings.ViewDepthMeters);
+                var renderedCentre = RingCentre(canvas, ring);
                 var renderedRay = (renderedCentre - camera.transform.position).normalized;
                 var aim = GazeCueRay.Direction(camera.transform);
                 check((aim - renderedRay).sqrMagnitude < .000001f, "selection ray passes through actual rendered ring centre for signed offset and camera pitch/yaw/roll");
@@ -44,10 +42,21 @@ internal static class OffsetRayChecks
                     "native designator shares the rendered cue ray instead of the head-centre ray");
                 check(Math.Abs((designator.transform.position - camera.transform.position).magnitude - 1000) < .001f &&
                     designator.transform.rotation == rotation, "offset designator retains projection depth and camera-facing rotation");
+                check(Math.Abs(ring.rectTransform.sizeDelta.x * canvas.localScale.x / canvas.localPosition.z - .02f * settings.Scale) < .00001f,
+                    "distance change preserves the original 60 mm at 3 m angular footprint");
+                CheckBothEyes(camera.transform, renderedCentre, designator.transform.position, check);
             }
 
+        // Pose driver runs again just before rendering. The cue should follow
+        // the newer pose without waiting for the next LateUpdate.
+        camera.transform.position = new Vector3(.13f, -.04f, -.17f);
+        camera.transform.rotation = Quaternion.Euler(-17, 8, 42);
+        GazeCueRay.AlignDesignator(designator.transform, camera.transform);
+        CheckBothEyes(camera.transform, RingCentre(canvas, ring), designator.transform.position, check);
         CandidateChecks.ResetContext();
         camera = APIBus.CockpitHudCamera!;
+        GazeCueRay.PlaceCanvas(canvas, camera.transform);
+        check(canvas.parent == camera.transform, "replacement HUD camera receives the existing look cue");
         var upper = CandidateChecks.Marker(Quaternion.Euler(-4, 0, 0) * Vector3.forward * 1000);
         var centre = CandidateChecks.Marker(Vector3.forward * 1000);
         var lower = CandidateChecks.Marker(Quaternion.Euler(4, 0, 0) * Vector3.forward * 1000);
@@ -59,7 +68,7 @@ internal static class OffsetRayChecks
         settings.VerticalDegrees.Value = -4;
         GazeTargetSelectionPatch.Prefix(competing, false);
         check(competing.SelectedCalls.SequenceEqual(new[] { upper.unit, lower.unit }), "each selection reads the current offset even within the same frame");
-        refreshRing.Invoke(ring, null);
+        ring.RefreshAppearance();
         var fixedRay = GazeCueRay.Direction(camera.transform);
         var fixedCentre = ring.rectTransform.anchoredPosition;
         foreach (var shape in Enum.GetValues<GazeCueShape>())
@@ -67,12 +76,31 @@ internal static class OffsetRayChecks
             {
                 settings.Shape.Value = shape;
                 settings.Size.Value = size;
-                refreshRing.Invoke(ring, null);
+                ring.RefreshAppearance();
                 check(GazeCueRay.Direction(camera.transform) == fixedRay && ring.rectTransform.anchoredPosition == fixedCentre,
                     "cue size and shape do not shift its rendered centre or targeting ray");
             }
         settings.Reset();
         PaintTimingChecks(check);
+    }
+
+    private static Vector3 RingCentre(Transform canvas, GazeRingGraphic ring)
+    {
+        var camera = canvas.parent!;
+        var offset = ring.rectTransform.anchoredPosition;
+        var centre = new Vector3(offset.x * canvas.localScale.x, offset.y * canvas.localScale.y, 0);
+        return camera.position + camera.rotation * (canvas.localPosition + canvas.localRotation * centre);
+    }
+
+    private static void CheckBothEyes(Transform camera, Vector3 centre, Vector3 target, Action<bool, string> check)
+    {
+        check((target - centre).sqrMagnitude < .000001f, "offset ring and native designator share the same 3D centre");
+        foreach (var eye in new[] { -.032f, .032f })
+        {
+            var origin = camera.position + camera.rotation * new Vector3(eye, 0, 0);
+            var disparity = (centre - origin).normalized - (target - origin).normalized;
+            check(disparity.sqrMagnitude < 1e-12f, "left and right eye rays to the cue and marker coincide under pitch, roll and lean");
+        }
     }
 
     private static void PaintTimingChecks(Action<bool, string> check)
@@ -87,7 +115,7 @@ internal static class OffsetRayChecks
         camera.transform.position = new Vector3(220, -35, 90);
         camera.transform.rotation = Quaternion.Euler(25, -130, 18);
         settings.VerticalDegrees.Value = -6;
-        var ring = GazeRingGraphic.Create(new GameObject("Current paint cue").transform).GetComponent<GazeRingGraphic>();
+        var ring = GazeRingGraphic.Create(new GameObject("Current paint cue").transform);
         var expected = camera.transform.rotation * new Vector3(0,
             ring.rectTransform.anchoredPosition.y * GazeCueSettings.CanvasScale, GazeCueSettings.ViewDepthMeters);
         expected = camera.transform.position + expected.normalized * 1000;

@@ -20,6 +20,13 @@ internal static class D3D11Startup
     // in it except the switch back to VR.
     internal static bool FlatSession { get; private set; }
     internal static bool WasRetried { get; private set; }
+    internal static bool ProtonVulkan { get; private set; }
+
+    internal static bool AllowProtonVulkan(string[] arguments) =>
+        Application.platform == RuntimePlatform.WindowsPlayer &&
+        SystemInfo.graphicsDeviceType == GraphicsDeviceType.Vulkan &&
+        Environment.GetEnvironmentVariable(GraphicsStartupProtocol.ProtonVulkanVariable) == "1" &&
+        GraphicsStartupProtocol.RequestsVulkan(arguments) && ProtonControllerCompatibility.IsWine();
 
     internal static bool Prepare()
     {
@@ -34,6 +41,7 @@ internal static class D3D11Startup
         var arguments = Environment.GetCommandLineArgs().Skip(1).ToArray();
         var headless = SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null;
         FlatSession = !headless && GraphicsStartupProtocol.IsFlatSession(arguments);
+        ProtonVulkan = !headless && AllowProtonVulkan(arguments);
         if (headless || GraphicsStartupProtocol.IsFlatLaunch(arguments))
         {
             _continueInitialization = false;
@@ -67,7 +75,7 @@ internal static class D3D11Startup
             retried, GraphicsStartupProtocol.IsNuclearOptionSteamContext(
                 Environment.GetEnvironmentVariable("SteamAppId"), Environment.GetEnvironmentVariable("SteamGameId")),
             arguments,
-            process.MainModule?.FileName ?? string.Empty, process.Id, process.StartTime.ToUniversalTime().Ticks);
+            process.MainModule?.FileName ?? string.Empty, process.Id, process.StartTime.ToUniversalTime().Ticks, ProtonVulkan);
     }
 
     // Only a Steam-launched Nuclear Option that can name its own executable and
@@ -88,6 +96,11 @@ internal static class D3D11Startup
             return false;
         if (!context.WindowsPlayer || context.D3D11)
             return true;
+        if (context.ProtonVulkan)
+        {
+            report("[NOVR] Experimental Proton Vulkan mode is active. Remove NOVR_PROTON_VULKAN and -force-vulkan to return to Direct3D 11.");
+            return true;
+        }
         if (context.Retried)
         {
             report("[NOVR] Direct3D 11 was not selected after the startup retry; automatic relaunch stopped. " + Fallback);
@@ -146,17 +159,18 @@ internal static class D3D11Startup
 
 internal sealed class GraphicsStartupContext
 {
-    internal readonly bool WindowsPlayer, D3D11, Headless, Retried, SteamGame;
+    internal readonly bool WindowsPlayer, D3D11, Headless, Retried, SteamGame, ProtonVulkan;
     internal readonly string[] Arguments;
     internal readonly string Executable;
     internal readonly int ProcessId;
     internal readonly long StartTicks;
 
     internal GraphicsStartupContext(bool windowsPlayer, bool d3d11, bool headless, bool retried, bool steamGame,
-        string[] arguments, string executable, int processId, long startTicks)
+        string[] arguments, string executable, int processId, long startTicks, bool protonVulkan = false)
     {
         WindowsPlayer = windowsPlayer;
         D3D11 = d3d11;
+        ProtonVulkan = protonVulkan;
         Headless = headless;
         Retried = retried;
         SteamGame = steamGame;

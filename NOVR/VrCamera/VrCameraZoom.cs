@@ -114,7 +114,7 @@ internal sealed class VrCameraZoom : MonoBehaviour
         var main = APIBus.MainCamera;
         if (main == null)
             return false;
-        return camera == main || camera == APIBus.CockpitHudCamera || camera.transform.IsChildOf(main.transform);
+        return camera == main || camera == APIBus.CockpitHudCamera || PhysicalHudStereo.IsCamera(camera) || camera.transform.IsChildOf(main.transform);
     }
 
     private static VrZoomMath.Mat4 ToMat4(in Matrix4x4 matrix) => new()

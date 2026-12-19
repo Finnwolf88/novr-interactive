@@ -1,9 +1,9 @@
-using HarmonyLib;
 using NuclearOption.UI;
 using NuclearOption.MissionEditorScripts;
 using UnityEngine;
 using NOVR.VrCamera;
 using NOVR.VrUi;
+using NOVR.VrUi.HarmonyPatches;
 using NOVR.VrUi.SpecialBehavior;
 
 namespace NOVR.MotionControls;
@@ -23,7 +23,10 @@ internal sealed class ControllerActions : MonoBehaviour
     // Optional single fire button: the game's own "fire the selected weapon".
     private readonly ControllerButtonGate _fireSelected = new();
     // Select and unselect are a tap or a hold in the game; these time the press.
-    private readonly ControllerPressTimer _targetPress = new(), _unlockPress = new();
+    private readonly ControllerPressTimer _targetPress = new(), _unlockPress = new(), _weaponPress = new();
+    // Never transfer a held flight Cancel to the full map or back again.
+    private readonly ControllerButtonGate _mapCancel = new();
+    private readonly ControllerPressTimer _mapCancelPress = new();
     internal bool GunsHeld => Held(NativeControllerAction.Guns);
     internal bool WeaponReleaseHeld => Held(NativeControllerAction.WeaponRelease);
     internal bool FireSelectedHeld => CanReadFlightButtons && _fireSelected.Held;
@@ -40,6 +43,51 @@ internal sealed class ControllerActions : MonoBehaviour
     private bool _bindingLeftHanded;
     private readonly FrameActionQueue<NativeControllerAction, Aircraft> _queuedActions = new();
     private int _viewRequestFrame = -1;
+    private int _sampleFrame = -1;
+    private Aircraft? _sampleAircraft;
+    internal bool HasCurrentSample => _sampleFrame == Time.frameCount &&
+        GameManager.GetLocalAircraft(out var aircraft) && ReferenceEquals(aircraft, _sampleAircraft) &&
+        !aircraft.disabled && CanDispatchQueuedActions && !InputFieldChecker.InsideInputField;
+
+    internal static bool MapCancelAvailable
+    {
+        get
+        {
+            if (!DynamicMap.mapMaximized || !TrackedControllers.Available || !MapAccessAvailable ||
+                WristMenu.IsOpen || CockpitLayout.Active || (CursorManager.GetFlags() & ~CursorFlags.Map) != CursorFlags.None ||
+                !GameManager.GetLocalAircraft(out var aircraft) || aircraft.disabled)
+                return false;
+            var hud = SceneSingleton<CombatHUD>.i;
+            // Native Clear also deselects map icons. Do not tear down an
+            // active friendly command selection with the weapon shortcut.
+            if (hud == null || hud.aircraft != aircraft || !hud.HasTargets ||
+                ControllerMapPatch.HasCommandSelection(SceneSingleton<DynamicMap>.i))
+                return false;
+            var config = ModConfiguration.Instance;
+            var bindings = config.ControllerBindings;
+            var binding = bindings.Get(ControllerActionId.MapCancel);
+            var left = ControllerBindings.ResolveLeft(binding.Hand, config.MotionControls.LeftHanded.Value);
+            return bindings.CombatEnabled.Value && binding.Button != ControllerButton.None &&
+                !bindings.IsSuppressed(ControllerActionId.MapCancel) && TrackedControllers.Read(left).Valid;
+        }
+    }
+
+    // Only the local ExtraUiInput.Cancel queries can see map gestures. In
+    // particular, the flight-only HasCurrentSample must stay false on the map.
+    private bool HasMapCancelSample => _sampleFrame == Time.frameCount && MapCancelAvailable &&
+        GameManager.GetLocalAircraft(out var aircraft) && ReferenceEquals(aircraft, _sampleAircraft);
+    private int _cancelFeedbackFrame = -1;
+    private bool _mapCancelLeft;
+    internal bool TakeMapCancel(bool hold, float delay = 0)
+    {
+        if (_cancelFeedbackFrame == Time.frameCount || !HasMapCancelSample ||
+            !(hold ? _mapCancelPress.HoldReached(delay) : _mapCancelPress.TapReleased))
+            return false;
+        _cancelFeedbackFrame = Time.frameCount;
+        InteractionHaptics.PulseOnly(TrackedControllers.Read(_mapCancelLeft).Device,
+            hold ? .34f : .18f, hold ? .055f : .025f);
+        return true;
+    }
     private void Awake() => Instance = this;
     // From the wrist menu: change view on the next update, once the menu has
     // closed. The request is a frame stamp, not a button, so closing the menu
@@ -82,7 +130,6 @@ internal sealed class ControllerActions : MonoBehaviour
 
     private void Update()
     {
-        CockpitMapInteraction.UpdateNavigation();
         // Cancel rather than release: ending a HUD drag must not fire a weapon,
         // replay an eject request, or inherit the grip used to move a widget.
         if (CockpitHudWidgets.Editing)
@@ -104,8 +151,13 @@ internal sealed class ControllerActions : MonoBehaviour
             _bindingLeftHanded = leftHanded;
         }
 
+        GameManager.GetLocalAircraft(out var currentAircraft);
+        if (!ReferenceEquals(_sampleAircraft, currentAircraft))
+            ResetButtons();
+        _sampleAircraft = currentAircraft;
+        _sampleFrame = Time.frameCount;
         var controls = MotionFlightController.Instance;
-        var gameplayCursorActive = IsGameplayCursorActive;
+        var gameplayCursorActive = DynamicMap.mapMaximized || IsGameplayCursorActive || InputFieldChecker.InsideInputField;
         var flightControls = controls != null && controls.FlightActive && CameraStateManager.cameraMode == CameraMode.cockpit &&
             !gameplayCursorActive && !WristMenu.IsOpen;
         // The outside view has no handles to hold, so there every flight button
@@ -123,8 +175,8 @@ internal sealed class ControllerActions : MonoBehaviour
             var left = ControllerBindings.ResolveLeft(binding.Hand, leftHanded);
             var sample = TrackedControllers.Read(left);
             var held = outside ? !OutsideReserved(left, binding.Button, sample.NativeFrame)
-                : flightControls && !CockpitMapInteraction.ReservesButton(left, binding.Button, sample.NativeFrame) && HandleHeld(left);
-            var available = held && (!combat || bindings.CombatEnabled.Value) && sample.Valid &&
+                : flightControls && HandleHeld(left);
+            var available = held && (!combat || bindings.CombatEnabled.Value) && sample.Valid && !bindings.IsSuppressed(action) &&
                 !NativeHandOptionWheel.OwnsHand(left);
             gate.Update(available, bindings.ReadFlight(sample, left, binding.Button));
         }
@@ -150,6 +202,7 @@ internal sealed class ControllerActions : MonoBehaviour
         var now = Time.unscaledTime;
         _targetPress.Update(_target, now);
         _unlockPress.Update(_unlock, now);
+        _weaponPress.Update(_weapon, now);
         if (_lights.Released)
             QueueNativeAction(NativeControllerAction.NavLights);
         if (_clear.Released)
@@ -164,16 +217,16 @@ internal sealed class ControllerActions : MonoBehaviour
             QueueNativeAction(NativeControllerAction.AutoHover);
         // Camera buttons need no handle: a free hand in the cockpit, either hand
         // outside. Both recheck the native camera state when they act.
-        var idle = TrackedControllers.Available && !WristMenu.IsOpen && !CockpitLayout.Active;
+        var idle = TrackedControllers.Available && !WristMenu.IsOpen && !CockpitLayout.Active && !DynamicMap.mapMaximized && !InputFieldChecker.InsideInputField;
         var stickHand = TrackedControllers.Read(leftHanded);
         var cockpitReturn = idle && PilotView.CanGoCockpit && stickHand.Valid && !NativeHandOptionWheel.OwnsHand(leftHanded);
         _cockpit.Update(cockpitReturn, ControllerBindings.Read(stickHand, CockpitReturnButton));
         var viewBinding = bindings.Get(ControllerActionId.ChangeView);
         var viewLeft = ControllerBindings.ResolveLeft(viewBinding.Hand, leftHanded);
         var viewHand = TrackedControllers.Read(viewLeft);
-        _view.Update(idle && (PilotView.CanGoExternal || PilotView.CanGoCockpit) && viewHand.Valid &&
-            !NativeHandOptionWheel.OwnsHand(viewLeft) &&
-            !CockpitMapInteraction.ReservesButton(viewLeft, viewBinding.Button, viewHand.NativeFrame),
+        _view.Update(idle && !bindings.IsSuppressed(ControllerActionId.ChangeView) &&
+            (PilotView.CanGoExternal || PilotView.CanGoCockpit) && viewHand.Valid &&
+            !NativeHandOptionWheel.OwnsHand(viewLeft),
             bindings.ReadFlight(viewHand, viewLeft, viewBinding.Button));
         var viewRequested = _viewRequestFrame >= 0 && Time.frameCount - _viewRequestFrame <= 1;
         _viewRequestFrame = -1;
@@ -192,7 +245,8 @@ internal sealed class ControllerActions : MonoBehaviour
         var mapSharesCombat = false;
         foreach (var action in ActionIds)
         {
-            if (action == ControllerActionId.Map || action == ControllerActionId.WristMenu)
+            // Even a blocked flight button must not open the map mid-turn.
+            if (!ControllerBindings.RequiresGrip(action))
                 continue;
             var candidate = bindings.Get(action);
             if (ControllerBindings.ResolveLeft(candidate.Hand, leftHanded) == mapLeft &&
@@ -212,14 +266,26 @@ internal sealed class ControllerActions : MonoBehaviour
         var returnOwnsMapButton = cockpitReturn && mapLeft == leftHanded &&
             ControllerButtonNames.SamePhysicalButton(mapBinding.Button, CockpitReturnButton, mapHand.NativeFrame);
         var mapButtonAvailable = TrackedControllers.Available && mapHand.Valid && !returnOwnsMapButton &&
-            !NativeHandOptionWheel.OwnsHand(mapLeft) &&
-            !CockpitMapInteraction.ReservesButton(mapLeft, mapBinding.Button, mapHand.NativeFrame) &&
+            !NativeHandOptionWheel.OwnsHand(mapLeft) && !bindings.IsSuppressed(ControllerActionId.Map) &&
             MapAccessAvailable && !WristMenu.IsOpen && !CockpitLayout.Active && !(mapSharesCombat && liveHandleHeld);
         var mapButtonValue = ControllerButtonNames.Resolve(mapBinding.Button, mapHand.NativeFrame) == ControllerButton.Trigger
             ? 0 : bindings.ReadFlight(mapHand, mapLeft, mapBinding.Button);
         _map.Update(mapButtonAvailable, mapButtonValue);
         if (_map.Pressed)
+        {
             ToggleMap();
+            return;
+        }
+
+        if (MapCancelAvailable)
+        {
+            var cancel = bindings.Get(ControllerActionId.MapCancel);
+            _mapCancelLeft = ControllerBindings.ResolveLeft(cancel.Hand, leftHanded);
+            _mapCancel.Update(true, ControllerBindings.Read(TrackedControllers.Read(_mapCancelLeft), cancel.Button));
+        }
+        else
+            _mapCancel.Reset();
+        _mapCancelPress.Update(_mapCancel, now);
 
         if (flightControls || outside)
         {
@@ -234,10 +300,9 @@ internal sealed class ControllerActions : MonoBehaviour
             var zoomConflictsMap = mapButtonAvailable && zoomLeft == mapLeft &&
                 ControllerButtonNames.SamePhysicalButton(zoomBinding.Button, mapBinding.Button, zoomHand.NativeFrame);
             var zoomAvailable = idle && !gameplayCursorActive && !DynamicMap.mapMaximized && !CockpitLayout.Active &&
-                zoomBinding.Button != ControllerButton.None &&
+                zoomBinding.Button != ControllerButton.None && !bindings.IsSuppressed(ControllerActionId.ZoomView) &&
                 zoomButton is not (ControllerButton.Trigger or ControllerButton.StickClick or ControllerButton.None) &&
                 zoomHand.Valid && !NativeHandOptionWheel.OwnsHand(zoomLeft) &&
-                !CockpitMapInteraction.ReservesButton(zoomLeft, zoomBinding.Button, zoomHand.NativeFrame) &&
                 !zoomConflictsMap;
             _zoom.Update(zoomAvailable, zoomAvailable ? bindings.ReadFlight(zoomHand, zoomLeft, zoomBinding.Button) : 0f);
         }
@@ -265,6 +330,7 @@ internal sealed class ControllerActions : MonoBehaviour
             return;
         WristMenu.Close();
         MotionFlightController.Instance?.ResetGrips();
+        Instance?.ResetButtons();
         if (DynamicMap.mapMaximized)
             map.Minimize();
         else
@@ -275,7 +341,8 @@ internal sealed class ControllerActions : MonoBehaviour
         CursorManager.GetFlags() != CursorFlags.None ||
         (GameManager.controlMapper != null && GameManager.controlMapper.isOpen);
 
-    private static bool CanReadFlightButtons => TrackedControllers.Available && !WristMenu.IsOpen && !CockpitHudWidgets.Editing && !IsGameplayCursorActive;
+    private static bool CanReadFlightButtons => TrackedControllers.Available && !WristMenu.IsOpen && !CockpitHudWidgets.Editing &&
+        !DynamicMap.mapMaximized && !IsGameplayCursorActive && !InputFieldChecker.InsideInputField;
 
     internal bool Held(NativeControllerAction action) => CanReadFlightButtons && action switch
     {
@@ -286,17 +353,17 @@ internal sealed class ControllerActions : MonoBehaviour
         NativeControllerAction.Countermeasures => _countermeasures.Held,
         _ => false
     };
-    // minimum and expireIn are the game's own arguments to its timed release
-    // query. Only Select and Cancel use them, because only their hold has a
-    // meaning of its own; the cycle actions keep acting on any release.
-    internal bool Released(NativeControllerAction action, float minimum = 0f, float expireIn = 0f) => CanReadFlightButtons && action switch
+    // The 0.35 HUD queries a plain release after a timed-down event.
+    // A completed hold must not also act as a tap on the release frame.
+    internal bool Released(NativeControllerAction action) => CanReadFlightButtons && action switch
     {
         NativeControllerAction.NextWeapon => _weapon.Released,
-        NativeControllerAction.Select => _targetPress.Tapped(minimum, expireIn),
-        NativeControllerAction.Cancel => _unlockPress.Tapped(minimum, expireIn),
+        NativeControllerAction.Select => _targetPress.TapReleased,
+        NativeControllerAction.Cancel => _unlockPress.TapReleased,
         NativeControllerAction.NextCountermeasure => _nextCountermeasure.Released,
         _ => false
     };
+    internal bool LongWeaponRelease(float seconds) => CanReadFlightButtons && _weaponPress.ReleasedAfter(seconds);
     // The one frame a held Select or Cancel reaches the game's press delay:
     // select the group inside the cue, or clear every target.
     internal bool HoldReached(NativeControllerAction action, float seconds) => CanReadFlightButtons && action switch
@@ -337,6 +404,8 @@ internal sealed class ControllerActions : MonoBehaviour
         _fire.Reset();
         _release.Reset();
         _fireSelected.Reset();
+        _sampleFrame = -1;
+        _weaponPress.Reset();
         _targetPress.Reset();
         _unlockPress.Reset();
         _countermeasures.Reset();
@@ -344,6 +413,8 @@ internal sealed class ControllerActions : MonoBehaviour
         _target.Reset();
         _nextCountermeasure.Reset();
         _map.Reset();
+        _mapCancel.Reset();
+        _mapCancelPress.Reset();
         _clear.Reset();
         _brake.Reset();
         _unlock.Reset();
@@ -363,67 +434,5 @@ internal sealed class ControllerActions : MonoBehaviour
         OnDisable();
         if (Instance == this)
             Instance = null;
-    }
-}
-
-// Feed the game's existing action processing so weapon safety, G-LOC, radar
-// altitude checks and multiplayer commands continue to be applied by the game.
-[HarmonyPatch(typeof(Rewired.Player), "GetButton", new[] { typeof(string) })]
-internal static class ControllerHeldActionPatch
-{
-    [HarmonyPostfix]
-    private static void Postfix(Rewired.Player __instance, string __0, ref bool __result)
-    {
-        if (__instance != GameManager.playerInput)
-            return;
-        var action = NativeControllerActionNames.Parse(__0);
-        __result |= ControllerActions.Instance?.Held(action) == true;
-    }
-}
-
-[HarmonyPatch(typeof(Rewired.Player), "GetButtonTimedPressUp", new[] { typeof(string), typeof(float), typeof(float) })]
-internal static class ControllerReleasedActionPatch
-{
-    [HarmonyPostfix]
-    private static void Postfix(Rewired.Player __instance, string __0, float __1, float __2, ref bool __result)
-    {
-        if (__instance != GameManager.playerInput)
-            return;
-        var action = NativeControllerActionNames.Parse(__0);
-        __result |= ControllerActions.Instance?.Released(action, __1, __2) == true || ControllerActions.Instance?.Queued(action) == true;
-    }
-}
-
-[HarmonyPatch(typeof(Rewired.Player), "GetButtonDown", new[] { typeof(string) })]
-internal static class ControllerPressedActionPatch
-{
-    [HarmonyPostfix]
-    private static void Postfix(Rewired.Player __instance, string __0, ref bool __result)
-    {
-        if (__instance != GameManager.playerInput)
-            return;
-        var action = NativeControllerActionNames.Parse(__0);
-        if (action is NativeControllerAction.Gear or NativeControllerAction.Eject)
-            __result |= ControllerActions.Instance?.Queued(action) == true;
-    }
-}
-
-// Hover assist is the native long-press branch of Flight Assist. Expose it as
-// its own deliberate VR action without also toggling ordinary flight assist.
-// Select and Cancel are held on the controller itself: answer their long-press
-// branch (select the group in the cue, clear every target) after the delay the
-// game asks for.
-[HarmonyPatch(typeof(Rewired.Player), "GetButtonTimedPressDown", new[] { typeof(string), typeof(float) })]
-internal static class ControllerHoverActionPatch
-{
-    [HarmonyPostfix]
-    private static void Postfix(Rewired.Player __instance, string __0, float __1, ref bool __result)
-    {
-        if (__instance != GameManager.playerInput)
-            return;
-        var action = NativeControllerActionNames.Parse(__0);
-        __result |= action == NativeControllerAction.FlightAssist
-            ? ControllerActions.Instance?.Queued(NativeControllerAction.AutoHover) == true
-            : ControllerActions.Instance?.HoldReached(action, __1) == true;
     }
 }

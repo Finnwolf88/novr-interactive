@@ -105,6 +105,7 @@ namespace NOVR.VrUi
     internal static class ViewMenuControls
     {
         internal static readonly UnityEngine.Color Muted = new();
+        internal static readonly UnityEngine.Color Mint = new();
         internal sealed class TextValue
         {
             internal string text = "";
@@ -158,9 +159,11 @@ namespace NOVR.VrUi
         private readonly List<(ViewMenuControls.TextValue text, Func<string> read)> _liveLabels = new();
         internal readonly Dictionary<string, ViewMenuControls.Scalar> Scalars = new();
         internal readonly Dictionary<string, ChoiceValue> Choices = new();
+        internal readonly Dictionary<string, Action> Actions = new();
         internal readonly List<string> Notes = new();
         internal UnityEngine.GameObject Build() => BuildGameGraphicsPage();
         internal UnityEngine.GameObject BuildFoveation() => BuildFixedFoveationPage();
+        internal UnityEngine.GameObject BuildFixedCenter() => BuildFixedCenterPage();
         internal UnityEngine.GameObject BuildImageQuality() => BuildImageQualityPage();
         internal void Refresh()
         {
@@ -180,6 +183,11 @@ namespace NOVR.VrUi
         {
             Notes.Add(text);
             parent.Widgets.Add(new(text, 0, y, 608, height));
+        }
+        private void ActionButton(UnityEngine.Transform parent, string text, int column, float y, Action action)
+        {
+            Actions.Add(text, action);
+            parent.Widgets.Add(new(text, column == 0 ? -160 : 160, y, 300, 42));
         }
         private ViewMenuControls.Scalar Setting(UnityEngine.Transform parent, string title, float y, float min, float max,
             Func<float> read, Action<float> write, Func<float, string> format, float step = 0)

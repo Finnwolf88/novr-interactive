@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.XR;
+using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace NOVR.Rendering;
 
@@ -19,6 +20,7 @@ internal sealed class CockpitScreenCadence : MonoBehaviour
         internal Camera? Secondary;
         internal int Phase;
         internal bool Warmed;
+        internal RenderTexture? LastTarget;
 
         internal Entry(Camera primary, Camera? secondary, int phase)
         {
@@ -33,8 +35,18 @@ internal sealed class CockpitScreenCadence : MonoBehaviour
     private static int _lastSkippedFrame = -1000;
     private static int _appliedFrame = -1;
 
-    internal static bool Enabled => ModConfiguration.Current?.HalfRateCockpitScreens.Value == true;
-    internal static void SetEnabled(bool enabled) => ModConfiguration.Instance.HalfRateCockpitScreens.Value = enabled;
+    // An explicit test run can still be switched off in the wrist menu, without
+    // accidentally carrying a change over to the next comparison run.
+    private static bool? _override = System.Environment.GetEnvironmentVariable("NOVR_HALF_SCREENS") == "1"
+        ? true : null;
+    internal static bool Enabled => _override ?? (ModConfiguration.Current?.HalfRateCockpitScreens.Value == true);
+    internal static void SetEnabled(bool enabled)
+    {
+        if (_override.HasValue)
+            _override = enabled;
+        else
+            ModConfiguration.Instance.HalfRateCockpitScreens.Value = enabled;
+    }
     // True while half-rate suppression is actively skipping cockpit screen frames.
     internal static bool Active => Time.frameCount - _lastSkippedFrame < 10;
 
@@ -42,6 +54,91 @@ internal sealed class CockpitScreenCadence : MonoBehaviour
 
     internal static void TrackTarget(Camera? worldCamera, Camera? uiCamera) =>
         Track(worldCamera, ReferenceEquals(uiCamera, worldCamera) ? null : uiCamera, 1);
+
+    // Only subscribe during timed captures. URP callbacks measure CPU elapsed
+    // time around camera submission, including any waits, never GPU execution.
+    internal struct CameraTiming
+    {
+        internal int Renders;
+        internal int Skips;
+        internal long Ticks;
+        internal double Milliseconds => Ticks * 1000.0 / Stopwatch.Frequency;
+        internal Camera? Active;
+        private long _begin;
+
+        internal void Begin(Camera camera)
+        {
+            Active = camera;
+            _begin = Stopwatch.GetTimestamp();
+        }
+
+        internal void End(Camera camera)
+        {
+            if (!ReferenceEquals(Active, camera))
+                return;
+            Active = null;
+            Renders++;
+            Ticks += Stopwatch.GetTimestamp() - _begin;
+        }
+    }
+
+    internal struct Measurement
+    {
+        internal CameraTiming Tactical, Target, TargetUi;
+    }
+
+    private static Measurement _stats;
+    private static bool _measuring;
+
+    internal static void StartMeasurement()
+    {
+        if (!_measuring)
+        {
+            RenderPipelineManager.beginCameraRendering += BeginCamera;
+            RenderPipelineManager.endCameraRendering += EndCamera;
+            _measuring = true;
+        }
+        _stats = default;
+    }
+
+    internal static Measurement StopMeasurement()
+    {
+        if (_measuring)
+        {
+            RenderPipelineManager.beginCameraRendering -= BeginCamera;
+            RenderPipelineManager.endCameraRendering -= EndCamera;
+            _measuring = false;
+        }
+        _stats.Tactical.Active = _stats.Target.Active = _stats.TargetUi.Active = null;
+        return _stats;
+    }
+
+    private static void BeginCamera(ScriptableRenderContext context, Camera camera)
+    {
+        for (var i = Entries.Count - 1; i >= 0; i--)
+        {
+            var entry = Entries[i];
+            if (ReferenceEquals(entry.Primary, camera))
+            {
+                if (entry.Phase == 0)
+                    _stats.Tactical.Begin(camera);
+                else
+                    _stats.Target.Begin(camera);
+            }
+            else if (ReferenceEquals(entry.Secondary, camera))
+                _stats.TargetUi.Begin(camera);
+            else
+                continue;
+            return;
+        }
+    }
+
+    private static void EndCamera(ScriptableRenderContext context, Camera camera)
+    {
+        _stats.Tactical.End(camera);
+        _stats.Target.End(camera);
+        _stats.TargetUi.End(camera);
+    }
 
     private static void Track(Camera? primary, Camera? secondary, int phase)
     {
@@ -75,8 +172,8 @@ internal sealed class CockpitScreenCadence : MonoBehaviour
     {
         Application.onBeforeRender -= BeforeRender;
         Application.onBeforeRender += BeforeRender;
-        RenderPipelineManager.endFrameRendering -= AfterFrame;
-        RenderPipelineManager.endFrameRendering += AfterFrame;
+        RenderPipelineManager.endContextRendering -= AfterContext;
+        RenderPipelineManager.endContextRendering += AfterContext;
         _appliedFrame = -1;
     }
 
@@ -120,15 +217,23 @@ internal sealed class CockpitScreenCadence : MonoBehaviour
                 continue;
             }
 
-            if (!entry.Warmed)
+            if (!entry.Warmed || !ReferenceEquals(entry.LastTarget, target))
             {
                 entry.Warmed = true;
+                entry.LastTarget = target;
                 continue;
             }
 
             if ((frame & 1) != entry.Phase)
             {
                 _lastSkippedFrame = frame;
+                if (_measuring)
+                {
+                    if (entry.Phase == 0)
+                        _stats.Tactical.Skips++;
+                    else
+                        _stats.Target.Skips++;
+                }
                 Suppress(primary);
                 var secondary = entry.Secondary;
                 if (secondary != null && secondary.enabled)
@@ -137,7 +242,11 @@ internal sealed class CockpitScreenCadence : MonoBehaviour
         }
     }
 
-    private void AfterFrame(ScriptableRenderContext context, Camera[] cameras) => Restore();
+    private void AfterContext(ScriptableRenderContext context, List<Camera> cameras)
+    {
+        _stats.Tactical.Active = _stats.Target.Active = _stats.TargetUi.Active = null;
+        Restore();
+    }
 
     private static void Suppress(Camera camera)
     {
@@ -171,9 +280,10 @@ internal sealed class CockpitScreenCadence : MonoBehaviour
     private void OnDisable()
     {
         Application.onBeforeRender -= BeforeRender;
-        RenderPipelineManager.endFrameRendering -= AfterFrame;
+        RenderPipelineManager.endContextRendering -= AfterContext;
         _appliedFrame = -1;
         _lastSkippedFrame = -1000;
+        StopMeasurement();
         Restore();
         ResetWarmthAndPrune();
     }

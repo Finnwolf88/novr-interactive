@@ -16,7 +16,11 @@ internal sealed partial class ControllerBindingPanel
     private ControllerActionId _editingAction;
     private ControllerActionBinding _pendingBinding;
     private ControllerBindingProfile _editingProfile;
+    private int _editingVersion;
+    private bool _editingStickLeft;
     private Text? _bindingSummary, _bindingConflictText, _bindingProfileInfo;
+    private Text _bindingTitle = null!, _frameInfo = null!;
+    private Button _classic = null!, _compact = null!, _frameReset = null!;
     private Button? _bindingSave, _bindingUndo;
     private static ControllerBindings Bindings => ModConfiguration.Instance.ControllerBindings;
     private static bool StickLeft => ModConfiguration.Instance.MotionControls.LeftHanded.Value;
@@ -25,30 +29,40 @@ internal sealed partial class ControllerBindingPanel
     {
         _bindingsPage = Page("CONTROLLER BINDINGS");
         GameObject? weapons = null, flight = null, system = null;
-        AddLiveButton(() => "Preset: " + Bindings.Profile.Value, 0, 0, () =>
+        _bindingTitle = Label(_bindingsPage.transform, "", new Vector2(0, 177), new Vector2(510, 44), 25);
+        _classic = LayoutChoice(TouchLayout.Classic, "Separate guns", 0);
+        _compact = LayoutChoice(TouchLayout.Compact, "Dedicated map", 1);
+        _frameReset = AddButton("Restore defaults…", 0, 1, () =>
+        {
+            if (Bindings.EffectiveProfile != ControllerBindingProfile.Frame)
+                return;
+            CaptureEdit();
+            ShowPage(_bindingResetPage!);
+        }).transform.parent.GetComponent<Button>();
+        _frameInfo = Label(_bindingsPage.transform, "Touch settings stay saved", new Vector2(132, 120), new Vector2(248, 46), 17);
+        AddLiveButton(() => "Profile · " + Bindings.Profile.Value, 0, 2, () =>
         {
             Bindings.Profile.Value = (ControllerBindingProfile)(((int)Bindings.Profile.Value + 1) % 3);
             RefreshBindingEditor();
         });
-        AddButton("Visual controller diagram", 1, 0, OpenDiagram);
-        AddButton("Weapons & targets", 0, 1, () => ShowPage(weapons!));
-        AddButton("Flight & defense", 1, 1, () => ShowPage(flight!));
-        AddButton("Menu, map & view", 0, 2, () => ShowPage(system!));
-        AddButton("Restore defaults…", 1, 2, () => { _editingProfile = Bindings.EffectiveProfile; ShowPage(_bindingResetPage!); });
-        _bindingUndo = AddButton("Undo last change", 0, 3, () =>
+        AddButton("Visual controller diagram", 1, 2, OpenDiagram);
+        AddButton("Weapons & targets", 0, 3, () => ShowPage(weapons!));
+        AddButton("Flight & defense", 1, 3, () => ShowPage(flight!));
+        AddButton("Menu, map & view", 0, 4, () => ShowPage(system!));
+        _bindingUndo = AddButton("Undo last change", 1, 4, () =>
         {
-            Bindings.UndoEdit();
+            if (Bindings.ChangeVersion == _homeVersion)
+                Bindings.UndoEdit();
             RefreshBindingEditor();
         }).transform.parent.GetComponent<Button>();
-        Label(_bindingsPage.transform, "Restores replaced\nassignments too", new Vector2(132, 6), new Vector2(238, 49), 18);
-        _bindingProfileInfo = Label(_bindingsPage.transform, "", new Vector2(0, -112), new Vector2(510, 176), 18);
+        _bindingProfileInfo = Label(_bindingsPage.transform, "", new Vector2(0, -141), new Vector2(510, 116), 17);
         weapons = BindingGroup("WEAPONS & TARGETS", new[] { ControllerActionId.Guns, ControllerActionId.WeaponRelease,
             ControllerActionId.FireSelected, ControllerActionId.SelectTarget, ControllerActionId.UnlockTarget,
             ControllerActionId.NextWeapon, ControllerActionId.ClearTargets });
         flight = BindingGroup("FLIGHT & DEFENSE", new[] { ControllerActionId.Countermeasures, ControllerActionId.NextCountermeasure,
             ControllerActionId.Brake, ControllerActionId.Gear, ControllerActionId.Radar, ControllerActionId.FlightAssist,
             ControllerActionId.HoverAssist, ControllerActionId.NavLights });
-        system = BindingGroup("MENU, MAP & VIEW", new[] { ControllerActionId.WristMenu, ControllerActionId.Map, ControllerActionId.ChangeView, ControllerActionId.ZoomView });
+        system = BindingGroup("MENU, MAP & VIEW", new[] { ControllerActionId.WristMenu, ControllerActionId.Map, ControllerActionId.MapCancel, ControllerActionId.ChangeView, ControllerActionId.ZoomView });
 
         _bindingEditPage = Page("EDIT BINDING");
         AddLiveButton(() => "Hand: " + RoleName(_pendingBinding.Hand), 0, 0, () =>
@@ -79,19 +93,25 @@ internal sealed partial class ControllerBindingPanel
             }
             ));
         }
-        _bindingSummary = Label(_bindingEditPage.transform, "", new Vector2(0, -84), new Vector2(510, 112), 18);
+        _bindingSummary = Label(_bindingEditPage.transform, "", new Vector2(0, -81), new Vector2(510, 110), 17);
         _bindingSave = AddButton("Save binding", 0, 6, SaveBinding).transform.parent.GetComponent<Button>();
         AddButton("Cancel", 1, 6, Back);
 
         _bindingConflictPage = Page("SHARED BUTTON");
-        _bindingConflictText = Label(_bindingConflictPage.transform, "", new Vector2(0, 45), new Vector2(510, 280), 21);
+        _bindingConflictText = Label(_bindingConflictPage.transform, "", new Vector2(0, 62), new Vector2(510, 266), 18);
         AddButton("Choose another", 0, 5, Back);
         AddButton("Replace assignments", 1, 5, () => ApplyBinding(true));
         _bindingResetPage = Page("RESTORE BINDINGS");
         var resetText = Label(_bindingResetPage.transform, "", new Vector2(0, 45), new Vector2(510, 230), 22);
         _liveLabels.Add((resetText, () => $"Restore the {ProfileName(_editingProfile)} default bindings?\n\nOnly this controller preset will change.\nUndo last change can restore your bindings\nduring this game session."));
         AddButton("Keep my bindings", 0, 5, Back);
-        AddButton("Restore defaults", 1, 5, () => { if (Bindings.EffectiveProfile == _editingProfile) Bindings.ResetProfile(); Back(); });
+        AddButton("Restore defaults", 1, 5, () =>
+        {
+            if (_bindingResetPage.activeSelf && EditCurrent && _editingProfile == ControllerBindingProfile.Frame)
+                Bindings.ResetProfile();
+            Back();
+        });
+        CreateLayoutReview();
         CreateDiagramPages();
     }
 
@@ -104,16 +124,19 @@ internal sealed partial class ControllerBindingPanel
             var text = AddButton("", i % 2, i / 2, () =>
             {
                 _editingAction = action;
-                _editingProfile = Bindings.EffectiveProfile;
+                CaptureEdit();
                 _pendingBinding = Bindings.Get(action);
                 ShowPage(_bindingEditPage!);
                 RefreshBindingEditor();
             });
             text.fontSize = 17;
-            _liveLabels.Add((text, () => ControllerBindings.ActionLabel(action) + "\n" + DescribeBinding(Bindings.Get(action))));
+            _liveLabels.Add((text, () => ControllerBindings.ActionLabel(action) + "\n" +
+                (Bindings.IsSuppressed(action) ? "Blocked · " : "") + DescribeBinding(Bindings.Get(action))));
         }
-        Label(page.transform, "Choose an action, then its hand and button.\nFlight actions need that hand's handle held.\nFree thumbstick click opens the native wheel.\nView works with either grip state. Changes save here.",
-            new Vector2(0, -143), new Vector2(510, 112), 18);
+        Label(page.transform, actions.Contains(ControllerActionId.MapCancel)
+            ? "Tap Map target cancel to undo the latest target.\nHold to clear weapon targets on the full map.\nPoint to TGT to remove a specific target.\nView works with either grip state. F9 also opens it."
+            : "Choose an action, then its hand and button.\nFlight actions need that hand's handle held.\nFree thumbstick click opens the native wheel.\nReassign a blocked action to resolve a conflict.",
+            new Vector2(0, -143), new Vector2(510, 112), 17);
         return page;
     }
 
@@ -128,46 +151,76 @@ internal sealed partial class ControllerBindingPanel
     private static string DescribeBinding(ControllerActionBinding binding)
     {
         var left = ControllerBindings.ResolveLeft(binding.Hand, StickLeft);
-        var text = ControllerButtonNames.Describe(binding.Button, left, Bindings.ButtonProfile(left) == ControllerBindingProfile.Frame);
+        var profile = Bindings.ButtonProfile(left);
+        var text = ControllerBindings.IsButtonAvailable(profile, left, binding.Button)
+            ? ControllerDiagramModel.ShortButton(binding.Button, left, profile)
+            : "Unavailable";
         return binding.Button == ControllerButton.None ? "Unassigned" : (left ? "L · " : "R · ") + text;
     }
     private void RefreshBindingEditor()
     {
         RefreshDiagram();
-        if (_bindingUndo != null)
-            _bindingUndo.interactable = Bindings.CanUndoEdit;
-        if (_bindingProfileInfo != null && _bindingsPage?.activeSelf == true)
-            _bindingProfileInfo.text = "Active: " + ProfileName(Bindings.EffectiveProfile) +
-                "\nAuto follows the connected controllers.\nEach preset keeps its saved bindings.\n\n" +
-                (Bindings.CanUndoEdit ? "Undo available: " + Bindings.UndoEditLabel : "No recent change to undo for this preset.") +
-                "\nUndo lasts for this game session.\nF9 opens View as a keyboard fallback.";
-        if (_bindingEditPage?.activeSelf != true && _bindingConflictPage?.activeSelf != true)
+        if (_bindingsPage.activeSelf)
+            RefreshLanding();
+        var edit = _bindingEditPage?.activeSelf == true || _bindingConflictPage?.activeSelf == true;
+        if (!edit && _bindingResetPage?.activeSelf != true && !_layoutPage.activeSelf)
             return;
-        if (Bindings.EffectiveProfile != _editingProfile)
+        if (!EditCurrent)
         {
             Back();
             return;
         }
+        if (!edit)
+            return;
         var left = ControllerBindings.ResolveLeft(_pendingBinding.Hand, StickLeft);
-        var allowed = ControllerBindings.IsBindingAvailable(Bindings.ButtonProfile(left), left, _editingAction, _pendingBinding.Button);
+        var allowed = Bindings.CanAssign(_editingAction, left, _pendingBinding.Button);
         foreach (var item in _bindingChoices)
-            item.button.interactable = ControllerBindings.IsBindingAvailable(Bindings.ButtonProfile(left), left, _editingAction, item.value);
+            item.button.interactable = Bindings.CanAssign(_editingAction, left, item.value);
         var conflicts = Bindings.GetConflicts(_editingAction, _pendingBinding, StickLeft);
         if (_bindingSave != null)
             _bindingSave.interactable = allowed;
         if (_bindingSummary != null)
             _bindingSummary.text = ControllerBindings.ActionLabel(_editingAction) + " · " + DescribeBinding(_pendingBinding) + "\n" +
-                ControllerBindings.ContextLabel(_editingAction) + "\n" +
-                (!allowed ? "This button is unavailable or reserved for menu clicks." : conflicts.Length > 0 ? "Shared with " + string.Join(", ", conflicts.Select(ControllerBindings.ActionLabel)) : _editingAction == ControllerActionId.WristMenu && _pendingBinding.Button == ControllerButton.None ? "Unassigned: use F9 to reopen View." : "Ready to save. Cancel keeps the current binding.");
+                BindingContext(left) + "\n" + BindingHint(left, allowed, conflicts);
         if (_bindingConflictText != null)
-            _bindingConflictText.text = DescribeBinding(_pendingBinding) + " is assigned to:\n\n" +
-                string.Join(", ", conflicts.Select(ControllerBindings.ActionLabel)) +
-                "\n\nReplace leaves those actions unassigned\nand uses this button for " + ControllerBindings.ActionLabel(_editingAction) +
-                ".\nUndo last change restores them together.";
+            _bindingConflictText.text = DescribeBinding(_pendingBinding) + " will move to " + ControllerBindings.ActionLabel(_editingAction) +
+                ".\n\nThese actions will become unassigned\n" + string.Join(", ", conflicts.Select(ControllerBindings.ActionLabel)) +
+                "\n\nUndo last change restores them together.";
+    }
+    private string BindingContext(bool left)
+    {
+        if (_editingAction == ControllerActionId.Map && _pendingBinding.Button != ControllerButton.None)
+        {
+            var profile = Bindings.ButtonProfile(left);
+            var button = ControllerButtonNames.Resolve(_pendingBinding.Button, profile == ControllerBindingProfile.Frame);
+            var shared = ControllerDiagramModel.Assigned(left, button, profile, StickLeft, Bindings.Get);
+            return shared.Any(ControllerBindings.RequiresGrip)
+                ? "Let go of this handle to open the map."
+                : "Open the map with or without a grip.";
+        }
+        return ControllerBindings.ContextLabel(_editingAction);
+    }
+    private string BindingHint(bool left, bool allowed, ControllerActionId[] conflicts)
+    {
+        if (!allowed)
+            return "Unavailable or reserved. Choose a different button.";
+        if (conflicts.Length > 0)
+            return "Review replacement of " + ControllerBindings.ActionLabel(conflicts[0]) +
+                (conflicts.Length > 1 ? $" and {conflicts.Length - 1} more." : ".");
+        if (_pendingBinding.Button == ControllerButton.None)
+            return _editingAction switch
+            {
+                ControllerActionId.WristMenu => "Use F9 to reopen View.",
+                ControllerActionId.MapCancel => "Use TGT on the full map or native Target Cancel.",
+                _ => "This controller shortcut will be removed."
+            };
+        if (ControllerBindingDefaults.UsesMapPrimary(_editingAction, _pendingBinding.Button, Bindings.ButtonProfile(left) == ControllerBindingProfile.Frame))
+            return "Map orders will use grip only on both hands.";
+        return "Ready to save. Cancel keeps the current binding.";
     }
     private void SaveBinding()
     {
-        if (Bindings.EffectiveProfile != _editingProfile)
+        if (_bindingEditPage?.activeSelf != true || !EditCurrent)
             return;
         if (Bindings.GetConflicts(_editingAction, _pendingBinding, StickLeft).Length > 0)
         {
@@ -179,14 +232,25 @@ internal sealed partial class ControllerBindingPanel
     }
     private void ApplyBinding(bool replace)
     {
-        if (Bindings.EffectiveProfile != _editingProfile || !ControllerBindings.IsBindingAvailable(Bindings.ButtonProfile(ControllerBindings.ResolveLeft(_pendingBinding.Hand, StickLeft)),
-                ControllerBindings.ResolveLeft(_pendingBinding.Hand, StickLeft), _editingAction, _pendingBinding.Button))
+        if ((replace ? _bindingConflictPage : _bindingEditPage)?.activeSelf != true || !EditCurrent ||
+            !Bindings.CanAssign(_editingAction, ControllerBindings.ResolveLeft(_pendingBinding.Hand, StickLeft), _pendingBinding.Button))
             return;
         if (!Bindings.TryApplyEdit(_editingAction, _pendingBinding, replace))
             return;
-        if (_bindingConflictPage?.activeSelf == true)
-            Back();
+        // Pop the confirmation and edit pages together. A successful edit
+        // changes the binding version and must never reopen a stale edit.
+        if (replace)
+            _history.RemoveAt(_history.Count - 1);
         Back();
     }
+
+    private void CaptureEdit()
+    {
+        _editingProfile = Bindings.EffectiveProfile;
+        _editingVersion = Bindings.ChangeVersion;
+        _editingStickLeft = StickLeft;
+    }
+    private bool EditCurrent => _editingProfile == Bindings.EffectiveProfile &&
+        _editingVersion == Bindings.ChangeVersion && _editingStickLeft == StickLeft;
 
 }

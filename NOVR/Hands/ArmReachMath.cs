@@ -2,11 +2,12 @@ using System;
 
 namespace NOVR.MotionControls;
 
-// A modest visual extension keeps normal cockpit reaches opaque and connected.
-// It never changes the tracked glove, hit tests, native skeleton or flight input.
+// Only the two private sleeve bones are fitted. The native skeleton, shoulder
+// anchor, tracked glove, hit tests and flight input all keep their own poses.
 internal static class ArmReachMath
 {
-    internal const float MaximumExtension = .10f, MaximumStretchRatio = .18f;
+    internal const float MaximumScale = 1.65f;
+    private const float SeatedReach = .78f, BendAllowance = .018f;
     internal readonly struct Reach
     {
         internal readonly float Distance, Scale, Opacity;
@@ -27,19 +28,20 @@ internal static class ArmReachMath
         var length = upper + forearm;
         if (!FlightControlMath.IsFinite(length))
             return default;
-        var extension = Math.Min(MaximumExtension, length * MaximumStretchRatio);
-        var maximum = length + extension - .002f;
+        // The 0.35 bind pose is only 45.5 cm from shoulder to wrist. Fit the
+        // seated reach of a tracked pilot, with a proportional cap on small
+        // rigs. Taller rigs retain at least their original reach.
+        var maximum = Math.Max(length, Math.Min(SeatedReach, length * MaximumScale - BendAllowance));
         var minimum = Math.Abs(upper - forearm) + .002f;
         var solvedDistance = Math.Max(minimum, Math.Min(maximum, distance));
-        var extra = solvedDistance + .002f - length;
-        // Ease into extension over two centimeters, so the elbow's velocity
-        // does not kink at the frame where the rigid arm first runs out.
-        var smoothExtra = extra <= -.01f ? 0 : extra >= .01f ? extra : (extra + .01f) * (extra + .01f) / .04f;
-        var scale = 1 + Math.Min(extension, smoothExtra) / length;
-        // Normal reach and the first 60% of modest extension stay fully opaque.
-        // Only the unreachable outer range fades, rather than ghosting a hand
-        // held on a correctly fitted control near ordinary arm's length.
-        var fadeStart = length + extension * .6f;
+        // Keep the native lengths for compact poses. Ease into a small
+        // residual bend over 12 cm, so the elbow never locks or flips when
+        // reaching through the original endpoint.
+        var extra = solvedDistance + BendAllowance - length;
+        var smoothExtra = extra <= -.06f ? 0 : extra >= .06f ? extra : (extra + .06f) * (extra + .06f) / .24f;
+        var scale = 1 + smoothExtra / length;
+        // Keep the cuff connected right through the outer 4 cm fade.
+        var fadeStart = maximum - .04f;
         var t = FlightControlMath.Clamp((distance - fadeStart) / (maximum - fadeStart), 0, 1);
         var opacity = 1 - t * t * (3 - 2 * t);
         // A hand folded almost into the shoulder also approaches an invalid IK

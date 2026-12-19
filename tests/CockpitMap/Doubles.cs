@@ -322,14 +322,7 @@ namespace UnityEngine
     }
     public static class Time
     {
-        public static float unscaledTime, unscaledDeltaTime = .02f, timeScale = 1;
-    }
-    public static class Cursor
-    {
-        public static bool visible;
-    }
-    public sealed class CanvasRenderer : Component
-    {
+        public static float unscaledTime;
     }
     public static class Debug
     {
@@ -394,14 +387,6 @@ public class Unit : UnityEngine.Object
 }
 public sealed class Aircraft : Unit
 {
-    public bool disabled; public WeaponManager? weaponManager = new();
-}
-public sealed class WeaponManager
-{
-    public readonly List<Unit> Targets = new(); public List<Unit> GetTargetList() => Targets;
-}
-public sealed class FlightHud : UnityEngine.MonoBehaviour
-{
 }
 public static class SceneSingleton<T>
 {
@@ -409,8 +394,6 @@ public static class SceneSingleton<T>
 }
 public static class GameManager
 {
-    public static bool flightControlsEnabled = true;
-    public static ControlMapper? controlMapper;
     public static Aircraft? Aircraft;
     public static bool GetLocalAircraft(out Aircraft aircraft)
     {
@@ -423,12 +406,10 @@ namespace NOVR.VrUi.SpecialBehavior
     internal static class CockpitHudWidgets
     {
         internal static Aircraft? CurrentAircraft;
-        internal static bool Editing, Visible = true;
         internal static readonly Dictionary<string, UnityEngine.RectTransform> Slots = new();
         internal static readonly Dictionary<string, bool> Content = new();
         internal static bool TryGetContent(string id, out UnityEngine.RectTransform content) => Slots.TryGetValue(id, out content!);
         internal static void SetHasContent(string id, bool visible) => Content[id] = visible;
-        internal static bool IsVisible(string id) => Visible;
     }
 }
 
@@ -440,10 +421,9 @@ public sealed class DynamicMap : UnityEngine.MonoBehaviour
     public UnityEngine.UI.Image mapBackground = null!;
     public UnityEngine.Transform mapScaleCenter = null!, mapScaleProxy = null!;
     public float mapDisplayFactor = 1;
-    public List<MapIcon> mapIcons = new(), selectedIcons = new();
     public int Changes;
     public float GetZoomLevel() => mapScaleCenter.localScale.x;
-    public void SetZoomLevel(float zoom)
+    public void NativeZoom(float zoom)
     {
         // Model the narrow production Harmony ownership hook; the native mouse
         // anchoring body must never run while the floating map is borrowed.
@@ -455,40 +435,24 @@ public sealed class DynamicMap : UnityEngine.MonoBehaviour
     {
     }
 }
-public class MapIcon : UnityEngine.MonoBehaviour
-{
-    public UnityEngine.UI.Image iconImage = null!;
-}
-public sealed class UnitMapIcon : MapIcon
-{
-    public Unit unit = null!;
-}
-public sealed class CombatHUD
-{
-    public Aircraft? aircraft;
-    public HashSet<Unit> Markers = new();
-    public List<Unit> Selected = new();
-    public bool RefuseSelection;
-    public bool MarkerExists(Unit unit) => Markers.Contains(unit);
-    public void SelectUnit(Unit unit)
-    {
-        if (RefuseSelection)
-            return;
-        Selected.Add(unit);
-        aircraft!.weaponManager!.Targets.Add(unit);
-    }
-}
-public sealed class TargetListSelector
-{
-    public HashSet<Unit> Excluded = new();
-    public bool CheckExclusions(Unit unit) => Excluded.Contains(unit);
-}
 public sealed class CameraStateManager : UnityEngine.MonoBehaviour
 {
-    public static CameraMode cameraMode = CameraMode.cockpit;
 }
 namespace NOVR
 {
+    internal sealed class ModConfiguration
+    {
+        internal static readonly ModConfiguration Instance = new();
+        internal readonly ImageSettings ImageQuality = new();
+        internal sealed class ImageSettings
+        {
+            internal readonly BooleanSetting SmoothCockpitMap = new() { Value = true };
+        }
+        internal sealed class BooleanSetting
+        {
+            internal bool Value;
+        }
+    }
     internal static class APIBus
     {
         internal static UnityEngine.Camera? MainCamera, CockpitHudCamera;
@@ -511,5 +475,25 @@ namespace HarmonyLib
     [AttributeUsage(AttributeTargets.Method)]
     public sealed class HarmonyPrefix : Attribute
     {
+    }
+}
+
+namespace NOVR.VrUi.SpecialBehavior
+{
+    // The GPU copy and the camera measurement have their own suite
+    // (image-quality). Here they are stand-ins the checks can steer.
+    internal sealed partial class TerrainDetail
+    {
+        internal static float Density = float.NaN;
+        internal static readonly List<SpriteCopy> Copies = new();
+        internal static readonly List<UnityEngine.Sprite> Destroyed = new();
+        private static partial SpriteCopy? MakeCopy(UnityEngine.Sprite source)
+        {
+            var stand = new UnityEngine.Sprite();
+            var copy = new SpriteCopy(source, stand, () => Destroyed.Add(stand));
+            Copies.Add(copy);
+            return copy;
+        }
+        private static partial float PixelsPerTexel(UnityEngine.UI.Image image, UnityEngine.Transform widget) => Density;
     }
 }

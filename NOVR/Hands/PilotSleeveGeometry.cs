@@ -116,6 +116,9 @@ internal sealed class PilotSleeveGeometry
     internal readonly int[][] Triangles;
     internal readonly int[] SourceIndices, Cuff;
     internal readonly int SourceVertexCount;
+    // Vertices from this index onward form the back of the shoulder. The
+    // adjoining rim stays welded to the upper arm as it turns.
+    internal readonly int ShoulderBackStart = int.MaxValue;
     internal V[] Positions
     {
         get; private set;
@@ -196,11 +199,10 @@ internal sealed class PilotSleeveGeometry
         {
             var axis = V.Normalize(elbow - shoulder);
             var ordered = FitShoulder(shoulderRim, shoulder, axis, upper, metersPerUnit, weld);
-            var center = shoulder + axis * (.012f / metersPerUnit);
+            var center = shoulder - axis * (.024f / metersPerUnit);
             var first = Original.Length;
             var capSubmesh = ShoulderCapSubmesh(Triangles, ordered, weld);
-            // The tiny cap borrows a compact patch from an existing upper-arm
-            // triangle in the cap's submesh instead of stretching unrelated atlas islands across it.
+            // Use a single fabric swatch from the same material as the arm.
             var uvCenter = UV[ordered[0]];
             var largest = 0f;
             void SampleUpperArmUv(int[] t)
@@ -224,12 +226,23 @@ internal sealed class PilotSleeveGeometry
             if (largest <= 0f)
                 foreach (var t in Triangles)
                     SampleUpperArmUv(t);
-            var capPositions = ordered.Select(i => _fitTargets[i]).Concat(new[] { center }).ToArray();
-            var capUvs = ordered.Select((_, i) => new Uv(uvCenter.X + (float)Math.Cos(i * Math.PI * 2 / ordered.Length) * .002f,
-                uvCenter.Y + (float)Math.Sin(i * Math.PI * 2 / ordered.Length) * .002f)).Concat(new[] { uvCenter }).ToArray();
-            SourceIndices = SourceIndices.Concat(ordered.Select(i => SourceIndices[i])).Concat(new[] { SourceIndices[ordered[0]] }).ToArray();
+            // Carry the fabric over the shoulder before closing the back.
+            // This extra ring keeps a round section at the seat instead of
+            // ending the whole sleeve in a cone in front of the shoulder.
+            var rim = ordered.Select(i => _fitTargets[i]).ToArray();
+            var rimCenter = shoulder + axis * (.045f / metersPerUnit);
+            var back = rim.Select(p => shoulder + (p - rimCenter) * .92f);
+            ShoulderBackStart = first + ordered.Length;
+            var capPositions = rim.Concat(back).Concat(new[] { center }).ToArray();
+            Uv Sample(int i, float radius) => new(
+                uvCenter.X + (float)Math.Cos(i * Math.PI * 2 / ordered.Length) * radius,
+                uvCenter.Y + (float)Math.Sin(i * Math.PI * 2 / ordered.Length) * radius);
+            var capUvs = ordered.Select((_, i) => Sample(i, .002f))
+                .Concat(ordered.Select((_, i) => Sample(i, .001f))).Concat(new[] { uvCenter });
+            var panel = ordered.Concat(ordered).ToArray();
+            SourceIndices = SourceIndices.Concat(panel.Select(i => SourceIndices[i])).Concat(new[] { SourceIndices[ordered[0]] }).ToArray();
             Original = Original.Concat(capPositions).ToArray();
-            SourceNormals = SourceNormals.Concat(ordered.Select(i => SourceNormals[i])).Concat(new[] { axis * -1 }).ToArray();
+            SourceNormals = SourceNormals.Concat(panel.Select(i => SourceNormals[i])).Concat(new[] { axis * -1 }).ToArray();
             UV = UV.Concat(capUvs).ToArray();
             Weights = Weights.Concat(capPositions.Select(_ => new Skin(upper, 0, 0, 0, 1, 0, 0, 0))).ToArray();
             _centers = _centers.Concat(capPositions).ToArray();
@@ -249,12 +262,12 @@ internal sealed class PilotSleeveGeometry
                     a = b;
                     b = swap;
                 }
-                cap.Add(at);
-                cap.Add(a);
-                cap.Add(b);
+                var rearA = a + ordered.Length;
+                var rearB = b + ordered.Length;
+                cap.AddRange(new[] { rearA, a, b, rearA, b, rearB, at, rearA, rearB });
             }
             Triangles[capSubmesh] = Triangles[capSubmesh].Concat(cap).ToArray();
-            weld = weld.Concat(ordered.Select(i => weld[i])).Concat(new[] { weld.Max() + 1 }).ToArray();
+            weld = weld.Concat(ordered.Select(i => weld[i])).Concat(Enumerable.Range(weld.Max() + 1, ordered.Length + 1)).ToArray();
         }
         _seams = Enumerable.Range(0, Original.Length).GroupBy(i => weld[i]).Select(g => g.ToArray()).Where(g => g.Length > 1).ToList();
         Resize(.82f);

@@ -63,10 +63,16 @@ foreach (var hudPresent in new[] { false, true })
     NativeCalls.Reset();
     if (hudPresent)
         SceneSingleton<HUDOptions>.i = new HUDOptions();
-    NativePlayerSettingsAccess.SetHudBool("HUDWeapons", true, _ => NativeCalls.Events.Add("assign"));
-    Order(hudPresent ? new[] { "assign", "write-int:HUDWeapons", "apply-player", "apply-hud" } : new[] { "assign", "write-int:HUDWeapons", "apply-player" });
-    Check(Equals(PlayerPrefs.Values["HUDWeapons"], 1), "HUD toggle persists before notifying player and optional HUD");
-    NativeCalls.Events.Clear();
+    foreach (var mode in new[] { 2, 1, 0 })
+    {
+        NativePlayerSettingsAccess.SetWeaponIndicator(mode);
+        Order(hudPresent ? new[] { "write-int:HUDWeapons", "apply-player", "apply-hud" } : new[] { "write-int:HUDWeapons", "apply-player" });
+        Check(PlayerSettings.hudWeapons == mode && Equals(PlayerPrefs.Values["HUDWeapons"], mode), "All three indicator positions round trip");
+        NativeCalls.Events.Clear();
+    }
+    try { NativePlayerSettingsAccess.SetWeaponIndicator(3); throw new Exception("Invalid mode accepted"); }
+    catch (ArgumentOutOfRangeException) { }
+    Check(NativeCalls.Events.Count == 0 && PlayerSettings.hudWeapons == 0, "Invalid mode was ignored before persistence");
     NativePlayerSettingsAccess.SetHudFloat("HMDWidth", 1234.5f, _ => NativeCalls.Events.Add("assign"));
     Order(hudPresent ? new[] { "assign", "write-float:HMDWidth", "apply-player", "apply-hud" } : new[] { "assign", "write-float:HMDWidth", "apply-player" });
     Check(Equals(PlayerPrefs.Values["HMDWidth"], 1234.5f), "HUD float retains exact native preference value");

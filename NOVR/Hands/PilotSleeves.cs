@@ -20,6 +20,10 @@ internal sealed class PilotSleeves : IDisposable
     private readonly PilotSleeveGeometry?[] _sleeveGeometry = new PilotSleeveGeometry?[2];
     private readonly float[] _sleeveBindRadius = new float[2];
     private readonly ArmPoseMath[] _armPoses = { new(), new() };
+    private const int SupportCount = 4; // Two elbows followed by two shoulder backs.
+    // Seat-relative inset measured against the FS-20 cushion. Keep the
+    // closure behind the upholstery when either arm extends forward.
+    private const float ShoulderBackOffset = .21f, ShoulderInset = .035f;
     private const int UpperArmSlot = 0, ForearmSlot = 1, HandSlot = 2;
     private readonly int[,] _arm = new int[2, 3];
     private readonly Vector3[,] _restPositions = new Vector3[2, 3];
@@ -64,17 +68,28 @@ internal sealed class PilotSleeves : IDisposable
     }
 
     internal void Update(int side, Transform glove, bool tracked, bool enabled,
-        bool collective, float transitionProgress)
+        bool collective, float transitionProgress, Transform? view = null)
     {
         var sleeve = _sleeves[side];
         if (sleeve == null)
             return;
-        var opacity = enabled && tracked ? SolveArm(side, glove, collective, transitionProgress) : 0;
-        if (opacity <= 0)
+        var opacity = enabled && tracked && _source != null ? SolveArm(side, glove, collective, transitionProgress) : 0;
+        // Keep solving through head turns. Looking away must not restart
+        // elbow history or kick the wrist out of its grip.
+        var visible = opacity;
+        if (view != null && opacity > 0)
+        {
+            var shoulder = _copies[_arm[side, UpperArmSlot]].position;
+            var back = _copies[_sourceBones.Length + 2 + side].position;
+            visible *= SleeveComfort.ShoulderVisibility(view.position, shoulder, back);
+        }
+        // Stay continuous while a folded elbow or near-eye sleeve is hidden.
+        // Release the bend history only when the tracked chain is broken.
+        if (!tracked || !enabled)
             _armPoses[side].Reset();
         if (enabled)
             UpdateSleeveBounds(side);
-        sleeve.enabled = _sleeveFades[side]?.Apply(opacity) ?? opacity > 0;
+        sleeve.enabled = _sleeveFades[side]?.Apply(visible) ?? visible > 0;
     }
 
     private void Create(Mesh source, BoneWeight[] weights, Vector2[] uv, PilotHandMaterials materials)
@@ -97,12 +112,19 @@ internal sealed class PilotSleeves : IDisposable
         var scale = _source.transform.lossyScale;
         var metersPerUnit = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
         _sleeveThickness = -1;
-        _copies = new Transform[_sourceBones.Length + 2];
+        _copies = new Transform[_sourceBones.Length + SupportCount];
         for (var i = 0; i < _copies.Length; i++)
         {
-            _copies[i] = CreateChild(i < _sourceBones.Length
-                ? "Sleeve " + (_sourceBones[i] != null ? _sourceBones[i].name : "missing bone " + i)
-                : i == _sourceBones.Length ? "Sleeve left elbow support" : "Sleeve right elbow support").transform;
+            var name = i < _sourceBones.Length
+                ? (_sourceBones[i] != null ? _sourceBones[i].name : "missing bone " + i)
+                : (i - _sourceBones.Length) switch
+                {
+                    0 => "left elbow support",
+                    1 => "right elbow support",
+                    2 => "left shoulder back",
+                    _ => "right shoulder back"
+                };
+            _copies[i] = CreateChild("Sleeve " + name).transform;
         }
         var bindposes = new Matrix4x4[_copies.Length];
         for (var i = 0; i < bindposes.Length; i++)
@@ -126,6 +148,8 @@ internal sealed class PilotSleeves : IDisposable
             var support = _sourceBones.Length + side;
             bindposes[support] = Matrix4x4.TRS(_restPositions[side, ForearmSlot],
                 Quaternion.Slerp(_restRotations[side, UpperArmSlot], _restRotations[side, ForearmSlot], .5f), Vector3.one).inverse;
+            var back = support + 2;
+            bindposes[back] = sourceBindposes[upper];
             var wrist = source.bindposes[hand].inverse;
             var frame = new PilotSleeveGeometry.Frame(SleeveVector(wrist.MultiplyPoint3x4(Vector3.zero)), SleeveVector(wrist.MultiplyVector(Vector3.right)), SleeveVector(wrist.MultiplyVector(Vector3.up)), SleeveVector(wrist.MultiplyVector(Vector3.forward)));
             var geometry = new PilotSleeveGeometry(points, sourceNormals, coordinates, skin, indices, upper, fore, hand, SleeveVector(source.bindposes[upper].inverse.MultiplyPoint3x4(Vector3.zero)), SleeveVector(source.bindposes[fore].inverse.MultiplyPoint3x4(Vector3.zero)), frame, metersPerUnit);
@@ -137,11 +161,13 @@ internal sealed class PilotSleeves : IDisposable
             mesh.vertices = Array.ConvertAll(geometry.Positions, UnityVector);
             mesh.normals = Array.ConvertAll(geometry.Normals, UnityVector);
             mesh.uv = Array.ConvertAll(geometry.UV, v => new Vector2(v.X, v.Y));
-            mesh.boneWeights = Array.ConvertAll(geometry.Weights, original =>
+            mesh.boneWeights = geometry.Weights.Select((original, index) =>
             {
+                if (index >= geometry.ShoulderBackStart)
+                    return new BoneWeight { boneIndex0 = back, weight0 = 1 };
                 var w = original.SupportElbow(upper, fore, hand, support);
                 return new BoneWeight { boneIndex0 = w.A, boneIndex1 = w.B, boneIndex2 = w.C, boneIndex3 = w.D, weight0 = w.X, weight1 = w.Y, weight2 = w.Z, weight3 = w.W };
-            });
+            }).ToArray();
             mesh.bindposes = bindposes;
             mesh.subMeshCount = geometry.Triangles.Length;
             for (var sub = 0; sub < geometry.Triangles.Length; sub++)
@@ -187,7 +213,7 @@ internal sealed class PilotSleeves : IDisposable
     {
         // The aircraft can outlive the native pilot renderer during teardown,
         // and early exits or disposal leave _copies empty.
-        if (_source == null || Count == 0 || _copies.Length < _sourceBones.Length + 2)
+        if (_source == null || Count == 0 || _copies.Length < _sourceBones.Length + SupportCount)
             return;
         for (var i = 0; i < _sourceBones.Length; i++)
         {
@@ -217,6 +243,10 @@ internal sealed class PilotSleeves : IDisposable
                 copy.rotation = _source.transform.rotation * _restRotations[side, joint];
                 copy.localScale = _source.transform.lossyScale;
             }
+            // In the rest pose both shoulder frames coincide.
+            var back = _copies[_sourceBones.Length + 2 + side];
+            back.SetPositionAndRotation(shoulder, _copies[upper].rotation);
+            back.localScale = _copies[upper].localScale;
             UpdateElbowSupport(side);
         }
 
@@ -234,7 +264,7 @@ internal sealed class PilotSleeves : IDisposable
     private void UpdateSleeveBounds(int side)
     {
         var sleeve = _sleeves[side];
-        if (sleeve == null || _source == null || _copies.Length < _sourceBones.Length + 2)
+        if (sleeve == null || _source == null || _copies.Length < _sourceBones.Length + SupportCount)
             return;
         var u = _arm[side, UpperArmSlot];
         var f = _arm[side, ForearmSlot];
@@ -251,7 +281,7 @@ internal sealed class PilotSleeves : IDisposable
         var scale = _source.transform.lossyScale;
         var largest = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
         // Include resized clothing, the solver's bounded extension and seam margin.
-        var radius = Mathf.Max(.06f, _sleeveBindRadius[side] * largest * Mathf.Max(1, _sleeveThickness) * (1 + ArmReachMath.MaximumStretchRatio + .02f) + .02f);
+        var radius = Mathf.Max(ShoulderBackOffset + .07f, _sleeveBindRadius[side] * largest * Mathf.Max(1, _sleeveThickness) * ArmReachMath.MaximumScale + .02f);
         if (!SleeveBoundsMath.Axis(a.x, b.x, c.x, matrix.m00, matrix.m01, matrix.m02, radius, out var x, out var sx) || !SleeveBoundsMath.Axis(a.y, b.y, c.y, matrix.m10, matrix.m11, matrix.m12, radius, out var y, out var sy) || !SleeveBoundsMath.Axis(a.z, b.z, c.z, matrix.m20, matrix.m21, matrix.m22, radius, out var z, out var sz))
             return;
         sleeve.localBounds = new Bounds(new Vector3(x, y, z), new Vector3(sx, sy, sz));
@@ -263,7 +293,7 @@ internal sealed class PilotSleeves : IDisposable
         var forearmIndex = _arm[side, ForearmSlot];
         var handIndex = _arm[side, HandSlot];
         if (upperIndex < 0 || forearmIndex < 0 || handIndex < 0 ||
-            _copies.Length < _sourceBones.Length + 2 || _sourceBones[upperIndex] == null)
+            _copies.Length < _sourceBones.Length + SupportCount || _sourceBones[upperIndex] == null)
             return 0;
         var upper = _copies[upperIndex];
         var forearm = _copies[forearmIndex];
@@ -284,15 +314,19 @@ internal sealed class PilotSleeves : IDisposable
         distance = reach.Distance;
         upperLength *= reach.Scale;
         forearmLength *= reach.Scale;
-        upper.localScale *= reach.Scale;
-        forearm.localScale *= reach.Scale;
+        // Both bind axes run along local +Y. Stretch length only so reaching
+        // forward cannot swell the upper arm or pull the cuff off the glove.
+        var fit = new Vector3(1, reach.Scale, 1);
+        upper.localScale = Vector3.Scale(upper.localScale, fit);
+        forearm.localScale = Vector3.Scale(forearm.localScale, fit);
         var localDirection = _root!.InverseTransformDirection(direction);
         var localCuff = _root.InverseTransformDirection(glove.TransformDirection(Vector3.back));
         var bendLocal = _armPoses[side].Bend(
-            side == 0, PoseVector(localDirection), PoseVector(localCuff), collective, transitionProgress);
-        var bend = _root.TransformDirection(new Vector3(bendLocal.X, bendLocal.Y, bendLocal.Z));
+            side == 0, PoseVector(localDirection), PoseVector(localCuff), collective, transitionProgress, Time.unscaledDeltaTime);
         if (!ArmReachMath.Triangle(upperLength, forearmLength, distance, out var along, out var height))
             return 0;
+        bendLocal = ArmPoseMath.ClearTorso(side == 0, PoseVector(localDirection), bendLocal, along, height);
+        var bend = _root.TransformDirection(new Vector3(bendLocal.X, bendLocal.Y, bendLocal.Z));
         var elbow = shoulder + direction * along + bend * height;
         if (!TrackedControllers.Finite(elbow))
             return 0;
@@ -304,25 +338,32 @@ internal sealed class PilotSleeves : IDisposable
         forearm.position = elbow;
         forearm.rotation = Quaternion.LookRotation(dorsal, foreDirection);
         // The selected pilot rig uses +Y along each arm bone and +Z dorsally.
-        // Share cloth roll across both segments: rolling only the forearm
-        // blended opposing rotations through the elbow and collapsed its mesh.
-        // Axial rotation leaves the solved elbow/wrist positions unchanged.
-        // Equal angles also remain continuous through +/-180 and full turns;
-        // fractional upper-arm angles would introduce a new wraparound snap.
+        // The elbow hinge shares a little pronation. Most of the rotation
+        // belongs below it, never all the way up at the shoulder seam.
         var roll = _armPoses[side].ForearmRoll(
             PoseVector(_root.InverseTransformDirection(foreDirection)),
             PoseVector(_root.InverseTransformDirection(forearm.forward)),
             PoseVector(_root.InverseTransformDirection(glove.up)));
-        upper.rotation = Quaternion.AngleAxis(roll, upperDirection) * upper.rotation;
-        forearm.rotation = Quaternion.AngleAxis(roll, foreDirection) * forearm.rotation;
-        hand.SetPositionAndRotation(target, Quaternion.LookRotation(glove.up, glove.forward));
+        var cloth = SleeveComfort.ClothRoll(roll);
+        upper.rotation = Quaternion.AngleAxis(cloth.upper, upperDirection) * upper.rotation;
+        forearm.rotation = Quaternion.AngleAxis(cloth.forearm, foreDirection) * forearm.rotation;
+        // Curve the back of the sleeve toward the seat, with the same roll as
+        // the upper arm. When reaching behind the seat, remove the component
+        // that would turn the fabric back through the arm.
+        var back = _copies[_sourceBones.Length + 2 + side];
+        var retreat = _root.TransformDirection(new Vector3(
+            side == 0 ? ShoulderInset : -ShoulderInset, 0, -ShoulderBackOffset));
+        retreat -= upperDirection * Mathf.Max(0, Vector3.Dot(retreat, upperDirection));
+        back.SetPositionAndRotation(shoulder + retreat, upper.rotation);
+        var wrist = Quaternion.LookRotation(glove.up, glove.forward);
+        hand.SetPositionAndRotation(target, SleeveComfort.Cuff(forearm.rotation, wrist));
         UpdateElbowSupport(side);
-        return reach.Opacity;
+        return reach.Opacity * SleeveComfort.FoldVisibility(Vector3.Dot(upperDirection, foreDirection), distance);
     }
 
     private void UpdateElbowSupport(int side)
     {
-        if (_copies.Length < _sourceBones.Length + 2)
+        if (_copies.Length < _sourceBones.Length + SupportCount)
             return;
         var upper = _copies[_arm[side, UpperArmSlot]];
         var forearm = _copies[_arm[side, ForearmSlot]];

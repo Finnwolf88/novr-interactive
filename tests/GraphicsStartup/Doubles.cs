@@ -1,5 +1,14 @@
 // Unity and OS process creation are boundaries. Production argument construction,
 // restart decisions and preloader identity/wait policy run unchanged.
+namespace NOVR.Compatibility
+{
+    internal static class ProtonControllerCompatibility
+    {
+        internal static bool Wine;
+        internal static bool IsWine() => Wine;
+    }
+}
+
 namespace UnityEngine
 {
     public enum RuntimePlatform

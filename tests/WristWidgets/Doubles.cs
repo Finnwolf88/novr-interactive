@@ -63,6 +63,8 @@ namespace UnityEngine
         internal Vector3 position = Vector3.zero;
         internal Quaternion rotation = Quaternion.identity;
         internal Vector3 forward => rotation * Vector3.forward;
+        internal Vector3 localPosition => position;
+        internal Vector3 TransformVector(Vector3 point) => rotation * point;
         internal Vector3 TransformPoint(Vector3 point) => position + rotation * point;
     }
     internal sealed class Camera

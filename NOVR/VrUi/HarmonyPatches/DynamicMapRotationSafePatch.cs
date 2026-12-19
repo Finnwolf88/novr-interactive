@@ -1,17 +1,11 @@
 using HarmonyLib;
 using UnityEngine;
-using UnityEngine.UI;
 using NOVR.VrUi.SpecialBehavior;
 
 namespace NOVR.VrUi.HarmonyPatches;
 
 internal static class DynamicMapRotationSafePatch
 {
-    private static readonly AccessTools.FieldRef<global::DynamicMap, Vector3> MapTarget =
-        AccessTools.FieldRefAccess<global::DynamicMap, Vector3>("mapTarget");
-    private static readonly AccessTools.FieldRef<global::DynamicMap, bool> IsJumping =
-        AccessTools.FieldRefAccess<global::DynamicMap, bool>("isJumping");
-
     [HarmonyPatch(typeof(global::DynamicMap), "CenterMap")]
     private static class CenterMapPatch
     {
@@ -73,29 +67,8 @@ internal static class DynamicMapRotationSafePatch
         }
     }
 
-    [HarmonyPatch(typeof(global::DynamicMap), "JumptoTarget")]
-    private static class JumpToTargetPatch
-    {
-        [HarmonyPrefix]
-        private static bool Prefix(global::DynamicMap __instance)
-        {
-            if (CockpitMapNavigation.TryCenter(__instance))
-                return false;
-            if (__instance.mapImage == null || __instance.mapBackground == null)
-                return false;
-            var currentPosition = __instance.mapImage.transform.localPosition;
-            var targetPosition = MapOffsetToLocalPosition(__instance, MapTarget(__instance));
-            __instance.mapImage.transform.localPosition = Vector3.Lerp(currentPosition, targetPosition, 0.05f);
-            if (Vector3.Distance(currentPosition, targetPosition) < 0.1f)
-            {
-                MapTarget(__instance) = Vector3.zero;
-                IsJumping(__instance) = false;
-            }
-
-            return false;
-        }
-    }
-
+    // 0.35's JumptoTarget already operates in local map coordinates. Let
+    // it own the timed interpolation, clamping and persistent pan offset.
     internal static Vector3 MapOffsetToLocalPosition(global::DynamicMap map, Vector3 mapPosition)
     {
         if (map == null || map.mapImage == null || map.mapBackground == null)

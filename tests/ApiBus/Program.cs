@@ -1,5 +1,7 @@
 using System.Reflection;
 using NOVR;
+using NuclearOption.PhysicalHUD;
+using UnityEngine.XR;
 using NOVR.VrUi;
 using NOVR.VrCamera;
 using UnityEngine;
@@ -144,8 +146,85 @@ var unrelated = SceneCamera("native overlay");
 Stack(first).Add(unrelated);
 var manager = CreateUi();
 var hud = manager.CockpitHudCamera;
+PhysicalStereoChecks.Run(first, hud, Check);
+{
+    var gameUi = SceneSingleton<GameplayUI>.i = new GameplayUI();
+    var feed = gameUi.MessageUI;
+    var native = new HUDModeManager();
+    SceneSingleton<HUDModeManager>.i = native;
+    XRSettings.enabled = false;
+    Invoke(manager, "Update");
+    Check(native.Changes.Count == 0, "Flat play keeps the game's physical HUD");
+    XRSettings.enabled = true;
+    Invoke(manager, "Update");
+    Invoke(manager, "Update");
+    Check(native.Changes.SequenceEqual(new[] { HUDMode.LegacyCanvas }), "XR selects the game canvas once without repeated HUD resets");
+    XRSettings.enabled = false;
+    Invoke(manager, "Update");
+    Check(native.Changes.SequenceEqual(new[] { HUDMode.LegacyCanvas, HUDMode.Physical3D }), "XR exit restores the native HUD mode");
+    Check(feed.Messages.Count == 0 && Application.QuitSubscribers == 0,
+        "XR entry and live restoration keep the mode notice out of the feed and release the quit handler");
+    XRSettings.enabled = true;
+    var legacy = new HUDModeManager { CurrentMode = HUDMode.LegacyCanvas };
+    SceneSingleton<HUDModeManager>.i = legacy;
+    Invoke(manager, "Update");
+    SceneSingleton<HUDModeManager>.i = native;
+    Invoke(manager, "Update");
+    Check(legacy.Changes.Count == 0, "A preselected legacy HUD needs no changes");
+    var replacementHud = new HUDModeManager();
+    SceneSingleton<HUDModeManager>.i = replacementHud;
+    Invoke(manager, "Update");
+    Check(native.Changes.Count == 3 && replacementHud.Changes.SequenceEqual(new[] { HUDMode.LegacyCanvas }),
+        "Scene handoff acquires the new HUD without sending stale mode events");
+    Invoke(manager, "OnDisable");
+    Check(replacementHud.CurrentMode == HUDMode.Physical3D, "Disabling the manager releases its mode");
+    Invoke(manager, "Update");
+    replacementHud.Destroyed = true;
+    SceneSingleton<HUDModeManager>.i = null;
+    Invoke(manager, "Update");
+    Check(replacementHud.Changes.Count == 3 && Application.QuitSubscribers == 0, "Destroyed scene managers receive no mode calls and keep no subscriptions");
+
+    var flight = SceneSingleton<HUDModeManager>.i = new HUDModeManager();
+    var session = new LegacyHudSession();
+    var unrelatedFeed = new MessageUI();
+    flight.BeforeNotice = () =>
+    {
+        unrelatedFeed.GameMessage("HUD Mode: LegacyCanvas");
+        feed.GameMessage("HUD Mode: LegacyCanvas test");
+    };
+    flight.OnModeChanged = () => feed.GameMessage("HUD Mode: LegacyCanvas");
+    session.Update();
+    Check(unrelatedFeed.Messages.SequenceEqual(new[] { "HUD Mode: LegacyCanvas" }),
+        "Another message display is never filtered by a pending mode change");
+    Check(feed.Messages.SequenceEqual(new[] { "HUD Mode: LegacyCanvas test", "HUD Mode: LegacyCanvas" }),
+        "A similar message and even an identical later callback survive the one-shot mode notice filter");
+    flight.BeforeNotice = flight.OnModeChanged = null;
+    feed.Messages.Clear();
+    flight.ToggleMode();
+    session.Update();
+    Check(feed.Messages.SequenceEqual(new[] { "HUD Mode: Physical3D" }) && Application.QuitSubscribers == 1,
+        "Manual toggles stay visible and XR reacquisition stays silent with a single subscription");
+    flight.OnModeChanged = () => throw new Exception("Weapon sight renderer was destroyed");
+    Application.Quit();
+    session.Release();
+    session.Update();
+    Check(flight.Changes.Count == 3 && Application.QuitSubscribers == 0, "Quit discards the override without rebuilding a torn-down weapon sight");
+    feed.Messages.Clear();
+    var failed = new HUDModeManager { BeforeNotice = () => throw new InvalidOperationException() };
+    try { HudModeNotice.SetMode(failed, HUDMode.LegacyCanvas); }
+    catch (InvalidOperationException) { }
+    new HUDModeManager().ToggleMode();
+    Check(feed.Messages.SequenceEqual(new[] { "HUD Mode: LegacyCanvas" }),
+        "A failed mode switch cannot mute a later manual legacy toggle");
+    SceneSingleton<HUDModeManager>.i = null;
+    SceneSingleton<GameplayUI>.i = null;
+}
 {
     var hudData = hud.GetComponent<UniversalAdditionalCameraData>()!;
+    Check(hudData.RendererIndex == 2 && hudData.allowXRRendering,
+        "The VR overlay uses the 0.35 renderer that draws the private VR layer");
+    Check(first.GetComponent<UniversalAdditionalCameraData>()!.RendererIndex == -1,
+        "The scene camera keeps its own renderer");
     Check(hudData.renderType == CameraRenderType.Overlay && !hudData.renderShadows &&
           hudData.requiresDepthOption == CameraOverrideOption.Off && hudData.requiresColorOption == CameraOverrideOption.Off,
         "The interface camera asks the pipeline for no depth copy, colour copy or shadows");
@@ -171,6 +250,9 @@ Check(!ReferenceEquals(lostReference, manager.CockpitHudReference) && manager.Co
 manager.SetStartupPresentation(true);
 var startup = (Camera)typeof(NOUIManager).GetField("_startupCamera", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(manager)!;
 Check(VrCameraManager.IgnoredCameras.Contains(startup), "Startup camera is registered independently");
+var startupData = startup.GetComponent<UniversalAdditionalCameraData>()!;
+Check(startupData.RendererIndex == 2 && startupData.allowXRRendering && startupData.renderType == CameraRenderType.Base,
+    "The independent loading view must draw the VR layer with no main camera");
 var lostStartup = startup;
 lostStartup.Destroyed = true;
 manager.SetStartupPresentation(true);

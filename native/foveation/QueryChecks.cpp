@@ -75,6 +75,26 @@ int main()
     assert(handle2 != handle1 && !life.IsFromShutdownSession(tok2)); // Reused slot 0 has a distinct token.
     assert(!life.OnShutdown()); // Final shutdown has no newer init pending; release pendingDevice.
     assert(life.IsFromShutdownSession(tok2));
+    StereoRestores pairs;
+    pairs.Record(0, 1, 2); pairs.Record(0, 1, 2); // repeated right eye
+    assert(pairs.stereoFrames == 0);
+    pairs.Record(0, 0, 1); // different profile
+    assert(pairs.stereoFrames == 0);
+    pairs.Record(0, 0, 2);
+    assert(pairs.stereoFrames == 1 && pairs.lastStereoFrame == 0);
+    pairs.Record(0, 0, 3); pairs.Record(0, 1, 3);
+    pairs.Record(1, 0, 1); pairs.Record(2, 1, 1); // no cross-frame pairing
+    pairs.Record(1, 1, 1); // stale callback
+    assert(pairs.stereoFrames == 1 && pairs.lastStereoFrame == 0);
+    pairs.Record(2, 0, 1);
+    assert(pairs.stereoFrames == 2 && pairs.lastStereoFrame == 2);
+    pairs.Record(3, 0, 4); pairs.Record(3, 1, 5); pairs.Record(3, 2, 4);
+    assert(pairs.stereoFrames == 2);
+    pairs = {}; // report reset at Shutdown
+    pairs.Record(UINT32_MAX, 0, 4); pairs.Record(UINT32_MAX, 1, 4);
+    pairs.Record(0, 1, 0); pairs.Record(0, 0, 0);
+    assert(pairs.stereoFrames == 2 && pairs.lastStereoFrame == 0);
+
     FrameSampler cadence;
     assert(cadence.CanSample(0, 0) && !cadence.CanSample(0, 1));
     cadence.Record(0, 0);
@@ -110,5 +130,5 @@ int main()
             assert(shading.Mode() == profile + 1 && shading.coarsestRate == 2 && shading.rateClamped);
         }
     }
-    std::cout << "Query checks passed: pending/error short-circuit, completed timing, disjoint rejection, abort, delayed End, bounded reuse, one-query-per-frame eye cadence, packet lease retirement, disable discard preservation.\n";
+    std::cout << "Query checks passed: pending/error short-circuit, completed timing, disjoint rejection, abort, delayed End, bounded reuse, same-frame stereo restores, one-query-per-frame eye cadence, packet lease retirement, disable discard preservation.\n";
 }

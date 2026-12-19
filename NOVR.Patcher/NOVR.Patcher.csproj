@@ -16,7 +16,7 @@
     
     <ItemGroup>
         <Compile Include="../NOVR/Compatibility/GraphicsStartupProtocol.cs" Link="GraphicsStartupProtocol.cs" />
-        <Reference Include="$(NuclearOptionFallbackLibDir)/*.dll">
+        <Reference Include="$(NuclearOptionFallbackLibDir)/*.dll" Condition="'$(NuclearOptionGameDirResolved)' == 'NUCLEAR_OPTION_NOT_FOUND'">
             <Private>False</Private>
         </Reference>
     </ItemGroup>

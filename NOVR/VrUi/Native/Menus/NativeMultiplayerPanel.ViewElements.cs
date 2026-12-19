@@ -117,12 +117,6 @@ public partial class NativeMultiplayerPanel
 
     private static void SetButtonColor(Button button, Color color)
     {
-        var image = button.targetGraphic;
-        if (image != null)
-        {
-            image.color = color;
-        }
-
         NativeButtonFeedback.SetNormalColor(button, color);
     }
 

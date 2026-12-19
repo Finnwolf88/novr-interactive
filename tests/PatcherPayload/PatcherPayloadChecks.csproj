@@ -1,6 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);MONO;NOVR_PORTABLE_TEST</DefineConstants>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+  </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../NOVR.Patcher/Patcher.cs" Link="Patcher.cs" />
+    <Compile Include="../../NOVR.Patcher/StartupHandoff.cs" Link="StartupHandoff.cs" />
+    <Compile Include="../../NOVR/Compatibility/GraphicsStartupProtocol.cs" Link="GraphicsStartupProtocol.cs" />
+    <Compile Include="../../NOVR/Compatibility/XrPayloadBootstrap.cs" Link="XrPayloadBootstrap.cs" />
     <!-- 0.10's synthetic assembly creator rejects a .NET 8 host; 0.11 keeps
          the same reader/ref/disposal APIs and can emit these portable fixtures. -->
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />

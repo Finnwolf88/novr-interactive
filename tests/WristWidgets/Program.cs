@@ -46,34 +46,49 @@ try
         for (var slot = 1; slot <= 3; slot++)
         {
             var layout = profiles.Load(aircraft, slot);
-            var pose = layout["map"];
-            pose.Position = new(.13f * slot, -.4f, .6f);
-            pose.Euler = new(-15, 25, 0);
-            pose.Scale = .8f;
-            pose.Anchor = slot == 2 ? HudWidgetAnchor.RightWrist : HudWidgetAnchor.LeftWrist;
-            pose.WristPosition = new(.02f * slot, -.03f, .04f);
-            pose.WristEuler = new(12, 27, -16);
-            pose.WristScale = .55f;
-            pose.Aspect = 1.4f;
-            layout["map"] = pose;
+            foreach (var id in HudWidgetProfiles.Ids)
+            {
+                var pose = layout[id];
+                pose.Position = new(.13f * slot, -.4f, .6f);
+                pose.Euler = new(-15, 25, 0);
+                pose.Scale = .8f;
+                pose.Anchor = slot == 2 ? HudWidgetAnchor.RightWrist : HudWidgetAnchor.LeftWrist;
+                pose.WristPosition = new(.02f * slot, -.03f, .04f);
+                pose.WristEuler = new(12, 27, -16);
+                pose.WristScale = .55f;
+                pose.Aspect = id == "map" ? 1.4f : 1;
+                pose.TextScale = id == "feed" ? 1.2f : 1;
+                if (id == "weapons")
+                    pose.Visible = slot != 3;
+                layout[id] = pose;
+            }
             profiles.Save(aircraft, layout, slot);
         }
     profiles = new HudWidgetProfiles(new ConfigFile(path, false) { SaveOnConfigSet = false });
     foreach (var aircraft in new[] { "FS-20", "mod-author/aircraft" })
         for (var slot = 1; slot <= 3; slot++)
         {
-            var pose = profiles.Load(aircraft, slot)["map"];
-            Near(pose.Position, new(.13f * slot, -.4f, .6f), "Cockpit location survives each wrist attachment and config reload");
-            Near(pose.Euler, new(-15, 25, 0), "Cockpit angle remains independent of wrist angle");
-            Check(Math.Abs(pose.Scale - .8f) < .00001f && pose.WristScale == .55f, "Cockpit and wrist size are independent");
-            Near(pose.WristPosition, new(.02f * slot, -.03f, .04f), "Wrist offset persists per aircraft and slot");
-            Near(pose.WristEuler, new(12, 27, -16), "Wrist orientation survives roll from hand movement");
-            Check(pose.Anchor == (slot == 2 ? HudWidgetAnchor.RightWrist : HudWidgetAnchor.LeftWrist), "Chosen hand survives reload");
-            Check(Math.Abs(pose.Aspect - 1.4f) < .0001f, "Map aspect ratio survives extended encoding");
+            var layout = profiles.Load(aircraft, slot);
+            foreach (var id in HudWidgetProfiles.Ids)
+            {
+                var pose = layout[id];
+                Near(pose.Position, new(.13f * slot, -.4f, .6f), "Cockpit location survives each wrist attachment and config reload");
+                Near(pose.Euler, new(-15, 25, 0), "Cockpit angle remains independent of wrist angle");
+                Check(Math.Abs(pose.Scale - .8f) < .00001f && pose.WristScale == .55f, "Cockpit and wrist size are independent");
+                Near(pose.WristPosition, new(.02f * slot, -.03f, .04f), "Wrist offset persists per aircraft and slot");
+                Near(pose.WristEuler, new(12, 27, -16), "Wrist orientation survives roll from hand movement");
+                Check(pose.Anchor == (slot == 2 ? HudWidgetAnchor.RightWrist : HudWidgetAnchor.LeftWrist), "Chosen hand survives reload");
+                Check(Math.Abs(pose.Aspect - (id == "map" ? 1.4f : 1)) < .0001f, "Only the map has adjustable aspect ratio");
+                Check(pose.TextScale == (id == "feed" ? 1.2f : 1), "Kill feed text scale survives wrist attachment");
+                if (id == "weapons")
+                    Check(pose.Visible == (slot != 3), "Wrist attachment preserves explicit weapons visibility per slot");
+            }
         }
     Check(!profiles.HasSavedLayout("different-aircraft") && profiles.Load("different-aircraft")["map"].Anchor == HudWidgetAnchor.Cockpit,
         "Wrist placement never leaks to another aircraft");
     profiles.ResetAircraft("FS-20", 2);
+    Check(!profiles.Load("FS-20", 2)["weapons"].Visible && profiles.Load("FS-20", 1)["weapons"].Visible,
+        "Resetting a wrist layout restores the hidden weapons default only in the chosen slot");
     Check(profiles.Load("FS-20", 2)["map"].Anchor == HudWidgetAnchor.Cockpit && profiles.Load("FS-20", 1)["map"].Anchor == HudWidgetAnchor.LeftWrist,
         "Reset affects only its own aircraft slot");
 

@@ -45,15 +45,7 @@ internal sealed partial class CockpitHudWidgets
         return preview;
     }
 
-    private static void DockTransform(RectTransform root, Vector3 position, Quaternion rotation, float scale,
-        Transform gameRoot, Transform uiRoot, Transform eye)
-    {
-        root.SetPositionAndRotation(uiRoot.TransformPoint(gameRoot.InverseTransformPoint(
-                CockpitWidgetSpace.ToWorld(eye.position, eye.rotation, position))),
-            uiRoot.rotation * Quaternion.Inverse(gameRoot.rotation) * eye.rotation * rotation);
-        root.localScale = Vector3.one * (PixelSize * scale);
-    }
-    private void PlaceWristDockPreviews(bool ready, Transform? gameRoot, Transform? uiRoot, Transform? eye)
+    private void PlaceWristDockPreviews(bool ready, Transform? gameRoot, Transform? uiRoot, in CockpitWidgetSpace space)
     {
         for (var index = 0; index < 2; index++)
         {
@@ -61,7 +53,7 @@ internal sealed partial class CockpitHudWidgets
             var show = ready && _editing && !WristMenu.IsOpen && drag.Id != null && drag.Gate.Held &&
                 (drag.Dock.Near || drag.Dock.Detach);
             var preview = _dockPreviews[index];
-            if (!show || gameRoot == null || uiRoot == null || eye == null)
+            if (!show || gameRoot == null || uiRoot == null)
             {
                 if (preview != null)
                 {
@@ -76,8 +68,8 @@ internal sealed partial class CockpitHudWidgets
             var placed = CockpitPose(id, active);
             var rotation = Quaternion.Euler(placed.Euler);
             var halfHeight = Size(id).y * PixelSize * active.Scale * .5f;
-            DockTransform(preview.Prompt, placed.Position + rotation * new Vector3(0, halfHeight + .055f, 0),
-                rotation, .6f, gameRoot, uiRoot, eye);
+            PlacePanel(preview.Prompt, placed.Position + rotation * new Vector3(0, halfHeight + .055f, 0),
+                rotation, .6f, gameRoot, uiRoot, space);
             var wristName = drag.Dock.Target == HudWidgetAnchor.LeftWrist ? "LEFT WRIST" : "RIGHT WRIST";
             preview.PromptLabel.text = drag.Dock.Detach ? "Release to place\nIN COCKPIT" :
                 (drag.Dock.Gate.Ready ? "Release to attach\n" : "Hold over wrist\n") + wristName;
@@ -88,7 +80,7 @@ internal sealed partial class CockpitHudWidgets
             if (!ghost)
                 continue;
             TryWristFrame(drag.Dock.Target == HudWidgetAnchor.LeftWrist, out var origin, out var wristRotation);
-            DockTransform(preview.Ghost, origin, wristRotation, DockScale(active), gameRoot, uiRoot, eye);
+            PlacePanel(preview.Ghost, origin, wristRotation, DockScale(active), gameRoot, uiRoot, space);
             var size = Size(id);
             preview.Ghost.sizeDelta = preview.Fill.rectTransform.sizeDelta = size;
             var color = drag.Dock.Gate.Ready ? Color.white : new Color(.35f, .8f, .9f, .7f);

@@ -1,4 +1,6 @@
 using BepInEx.Configuration;
+using System.Collections.Generic;
+using System.Reflection;
 
 namespace NOVR.MotionControls;
 
@@ -10,22 +12,38 @@ internal sealed class ControllerBindingBank
     public readonly ConfigEntry<ControllerButton> Fire, WeaponRelease, Countermeasures, NextWeapon, SelectTarget, NextCountermeasure, Map, WristMenu, ClearTargets, UnlockTarget, Brake;
     public readonly ConfigEntry<float> PointerResponse;
     public readonly ConfigEntry<bool> SelectTargetOnStick;
+    // Before Bind(), loaded keys still live in BepInEx's orphaned table.
+    // Look at the entire section so even a single saved custom key counts as
+    // an existing layout. If that table changes, prefer keeping saves intact.
+    internal static bool HasSavedValue(ConfigFile config, string section, string? name = null)
+    {
+        foreach (var key in config.Keys)
+            if (key.Section == section && (name == null || key.Key == name))
+                return true;
+        var orphaned = typeof(ConfigFile).GetProperty("OrphanedEntries", BindingFlags.NonPublic | BindingFlags.Instance);
+        if (orphaned?.GetValue(config) is not IDictionary<ConfigDefinition, string> pending)
+            return System.IO.File.Exists(config.ConfigFilePath);
+        foreach (var key in pending.Keys)
+            if (key.Section == section && (name == null || key.Key == name))
+                return true;
+        return false;
+    }
     internal ControllerBindingBank(ConfigFile config, string section, bool touch)
     {
-        PointerEnabled = config.Bind(section, "Controller Pointer", true, "Point at menus and the map with the stick hand; trigger clicks and thumbstick scrolls. Mouse remains available when controllers are untracked.");
-        CombatEnabled = config.Bind(section, "Combat Controls", true, "Enable controller weapon and targeting actions while gripping virtual flight controls.");
+        PointerEnabled = config.Bind(section, "Controller Pointer", true, "Use either controller for menus and the map. The other trigger takes the pointer before it clicks. Mouse remains available when controllers are untracked.");
+        CombatEnabled = config.Bind(section, "Combat Controls", true, "Enable weapon and targeting actions while flying and target cancellation on the full map.");
         PointerResponse = config.Bind(section, "Pointer Response", 24f, new ConfigDescription("Laser aim smoothing. 0 disables smoothing. Higher follows faster.", new AcceptableValueRange<float>(0f, 60f)));
         Fire = config.Bind(section, "Fire - stick hand", ControllerButton.Trigger, "GUNS ONLY. Hold while gripping the virtual stick. Guns remain available with a missile or bomb selected; native safety and readiness still apply.");
-        WeaponRelease = config.Bind(section, "Weapon Release - stick hand", ControllerButton.Primary, "A on the right controller: release the selected non-gun weapon while gripping the stick. Touching the button only animates the thumb.");
+        WeaponRelease = config.Bind(section, "Weapon Release - stick hand", ControllerButton.Primary, "Release the selected non-gun weapon while gripping the stick. Unassigned in Compact. Touching the button only animates the thumb.");
         Countermeasures = config.Bind(section, "Countermeasures - throttle hand", ControllerButton.Primary, "Throttle action button: Frame D-pad down or Touch X. Hold while gripping to deploy selected countermeasures.");
         NextWeapon = config.Bind(section, "Next Weapon - stick hand", touch ? ControllerButton.Secondary : ControllerButton.TopOrSecondary, "Release while gripping the assigned handle to cycle weapons. Frame Y uses the stick; Touch Y uses the throttle by default.");
         // Keep the old key so existing custom button assignments survive the hand change.
         SelectTarget = config.Bind(section, "Select Target - throttle hand", ControllerButton.StickClick, "Target-select button. While gripping the assigned handle, tap to select under the head-directed designator; hold to select the group inside it, as in the game. Change its hand in View > Controller bindings.");
         NextCountermeasure = config.Bind(section, "Next Countermeasure - throttle hand", touch ? ControllerButton.StickClick : ControllerButton.Secondary, "Frame D-pad right or Touch throttle thumbstick click while holding its handle. Free-hand click keeps the option wheel.");
-        Map = config.Bind(section, "Map - stick hand", ControllerButton.OutsideOrSecondary, "Frame B, or B on Touch-compatible controllers. Opens/closes the tactical map, including after a crash or in spectator view. With a live flight stick held, its target-unselect or weapon-cycle binding takes priority.");
+        Map = config.Bind(section, "Map - stick hand", ControllerButton.OutsideOrSecondary, "Open or close the tactical map, including recovery. Classic shares this button with flight Cancel while gripping. Compact uses the stick-hand primary with either grip state.");
         WristMenu = config.Bind(section, "Wrist Menu - throttle hand", ControllerButton.Menu, "Frame View, or the Touch left menu button. Opens the wrist panel in the cockpit, or the tactical recovery map outside it. F9 is a keyboard fallback.");
         ClearTargets = config.Bind(section, "Clear Targets - stick hand", ControllerButton.None, "Optional button of its own for clearing all targets. Holding the unselect button already does this, as does View > Flight actions. Frame Y cycles weapons.");
-        UnlockTarget = config.Bind(section, "Unlock Last Target - stick hand", touch ? ControllerButton.Secondary : ControllerButton.OutsideOrNone, "B while gripping the stick: tap removes the most recently selected target, hold clears all of them, as in the game. With the stick released, B opens the map.");
+        UnlockTarget = config.Bind(section, "Unlock Last Target - stick hand", touch ? ControllerButton.Secondary : ControllerButton.OutsideOrNone, "While gripping the stick, tap to remove the latest target or hold to clear all. Map target cancel is configured separately.");
         var brakeDefault = ControllerButton.Trigger;
         // Do not give a new action a button already used by a custom setup.
         if (ThrottleBindingProfiles.SharesButton(brakeDefault, true, Countermeasures.Value, SelectTarget.Value, NextCountermeasure.Value, WristMenu.Value) ||
@@ -101,16 +119,22 @@ internal sealed class ControllerBindingBank
         ControllerActions.Instance?.ResetButtons();
     }
 
-    internal static float Read(ControllerSample hand, ControllerButton button) => ControllerButtonNames.Resolve(button, hand.NativeFrame) switch
+    internal static float Read(ControllerSample hand, ControllerButton button)
     {
-        ControllerButton.Trigger => hand.Trigger,
-        ControllerButton.Primary => hand.Primary ? 1 : 0,
-        ControllerButton.Secondary => hand.Secondary ? 1 : 0,
-        ControllerButton.Menu => hand.Menu ? 1 : 0,
-        ControllerButton.Shoulder => hand.Shoulder ? 1 : 0,
-        ControllerButton.Top => hand.Top ? 1 : 0,
-        ControllerButton.Outside => hand.Outside ? 1 : 0,
-        ControllerButton.StickClick => hand.StickClick ? 1 : 0,
-        _ => 0
-    };
+        var resolved = ControllerButtonNames.Resolve(button, hand.NativeFrame);
+        if ((hand.UnavailableButtons & (1 << (int)resolved)) != 0)
+            return float.NaN;
+        return resolved switch
+        {
+            ControllerButton.Trigger => hand.Trigger,
+            ControllerButton.Primary => hand.Primary ? 1 : 0,
+            ControllerButton.Secondary => hand.Secondary ? 1 : 0,
+            ControllerButton.Menu => hand.Menu ? 1 : 0,
+            ControllerButton.Shoulder => hand.Shoulder ? 1 : 0,
+            ControllerButton.Top => hand.Top ? 1 : 0,
+            ControllerButton.Outside => hand.Outside ? 1 : 0,
+            ControllerButton.StickClick => hand.StickClick ? 1 : 0,
+            _ => 0
+        };
+    }
 }

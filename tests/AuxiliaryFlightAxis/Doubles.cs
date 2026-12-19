@@ -3,10 +3,48 @@
 namespace UnityEngine
 {
     public readonly record struct Vector2(float x, float y);
+    public readonly record struct Vector3(float x, float y, float z)
+    {
+        public static Vector3 zero => default;
+    }
     public static class Mathf
     {
         public static float Abs(float value) => MathF.Abs(value);
         public static float Sign(float value) => value >= 0 ? 1 : -1;
+    }
+}
+namespace UnityEngine.XR
+{
+    public static class XRSettings
+    {
+        public static bool enabled;
+    }
+}
+public static class SceneSingleton<T> where T : class
+{
+    public static T? i;
+}
+public sealed class FlightHud
+{
+    public sealed class Indicator
+    {
+        public Indicator transform => this;
+        public UnityEngine.Vector3 localPosition;
+    }
+    public Indicator? virtualJoystickPos = new();
+    public int Writes;
+    public void SetVirtualJoystick(UnityEngine.Vector3 position)
+    {
+        Writes++;
+        virtualJoystickPos!.localPosition = position;
+    }
+}
+namespace NOVR
+{
+    internal sealed class ModConfiguration
+    {
+        internal static ModConfiguration? Current;
+        internal readonly MotionControls.MotionControlSettings MotionControls = new();
     }
 }
 namespace HarmonyLib
@@ -26,6 +64,10 @@ namespace HarmonyLib
         public HarmonyPatch(Type type, string method, Type[] arguments)
         {
         }
+    }
+    [AttributeUsage(AttributeTargets.Method)]
+    public sealed class HarmonyPrefix : Attribute
+    {
     }
     [AttributeUsage(AttributeTargets.Method)]
     public sealed class HarmonyPostfix : Attribute
@@ -102,15 +144,6 @@ public sealed class CustomAircraftSystem
 {
 }
 
-namespace NOVR.VrUi.SpecialBehavior
-{
-    internal static class CockpitMapInteraction
-    {
-        internal static bool ReserveLeft, ReserveRight;
-        internal static bool ReservesThumbstick(bool left) => left ? ReserveLeft : ReserveRight;
-    }
-}
-
 namespace NOVR.MotionControls
 {
     internal sealed class BoolSetting
@@ -119,6 +152,7 @@ namespace NOVR.MotionControls
     }
     internal sealed class MotionControlSettings
     {
+        internal BoolSetting Enabled = new();
         internal BoolSetting LeftHanded = new();
     }
     internal struct ControllerSample

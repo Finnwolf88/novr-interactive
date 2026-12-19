@@ -10,6 +10,16 @@ public partial class NativeMultiplayerPanel
     // arrives. Keep the join destination by identity, never by its old row.
     private LobbyInstance? _selectedLobby;
     private CSteamID _selectedLobbyId;
+    private bool _pointerWasHeld;
+
+    // A row is a reusable button. Do not replace its server between pointer
+    // down and click, including the mouse-up frame before EventSystem runs.
+    private bool CanRefreshRows(bool pointerHeld)
+    {
+        var ready = !pointerHeld && !_pointerWasHeld;
+        _pointerWasHeld = pointerHeld;
+        return ready;
+    }
 
     private void ResetLobbySelection()
     {
@@ -58,14 +68,13 @@ public partial class NativeMultiplayerPanel
             _page = _selectedIndex / PageSize;
 
         UpdateFilterLabels();
-        RefreshList();
         SelectLobby(_selectedIndex);
 
         if (_statusText != null)
         {
             _statusText.text = _visibleLobbies.Count == 0
-                ? $"No lobbies match current filters. Total lobbies visible in game: {_lobbies.Count}."
-                : $"{_visibleLobbies.Count} lobbies shown. Click a column header to sort; click again to reverse.";
+                ? $"No matches among {_lobbies.Count} visible lobbies."
+                : $"{_visibleLobbies.Count} lobbies shown. Select a column to sort. Select it again to reverse.";
         }
     }
 
@@ -123,6 +132,8 @@ public partial class NativeMultiplayerPanel
             return;
 
         var lobby = _visibleLobbies[_selectedIndex];
+        if (lobby.IsFull)
+            return;
         if (lobby.HasPassword)
         {
             ShowPasswordPanel(lobby);

@@ -16,13 +16,12 @@ internal sealed partial class WristMenu : MonoBehaviour
     // A dedicated bit leaves every game-owned cursor reason untouched on close.
     private const CursorFlags WristCursorFlag = (CursorFlags)(1 << 28);
     private static WristMenu? _instance;
-    private readonly ControllerButtonGate _toggle = new();
+    private readonly ControllerButtonGate _toggle = new(), _back = new();
     private readonly LayoutMenuShortcut _layoutShortcut = new();
     private GameObject? _panel;
     private Text? _status;
     private Font? _font;
-    private GameObject? _alertsPage;
-    private GameObject? _flightPage, _ejectPage, _controlsPage, _throttlePage, _helpPage, _bindingsPage, _handsPage, _resetPage, _homePage, _seatPage, _menuOptionsPage, _displayPage, _feedbackPage, _aimingPage, _lookCuePage, _gazeTargetingPage;
+    private GameObject? _flightPage, _ejectPage, _controlsPage, _throttlePage, _helpPage, _bindingsPage, _handsPage, _resetPage, _homePage, _seatPage, _displayPage, _feedbackPage, _aimingPage, _lookCuePage, _gazeTargetingPage;
     private readonly Dictionary<GameObject, string> _pageTitles = new();
     private GameObject? _performancePage, _handPositionPage, _handAnglesPage;
     private bool _fittingLeftHand = true;
@@ -30,7 +29,8 @@ internal sealed partial class WristMenu : MonoBehaviour
     private Button? _backButton;
     private readonly List<(Text label, Func<string> text)> _liveLabels = new();
     private Text? _bindingHelp, _throttleHelp, _helpFooter;
-    private float _nextHelpRefresh;
+    private float _nextHelpRefresh, _nextLabelRefresh;
+    private (string? aircraft, int slot, bool editing)? _statusKey;
     private ControllerBindingProfile _menuProfile;
     private bool _menuLeft;
     private Aircraft? _ejectAircraft, _resetAircraft;
@@ -42,7 +42,6 @@ internal sealed partial class WristMenu : MonoBehaviour
     private Quaternion _menuRotation;
     private Button? _hoverButton, _assistButton;
     private bool _anchored;
-    private string _pageTitle = "VIEW";
     internal static bool IsOpen => _instance?._panel?.activeSelf == true;
     internal static bool IsPerformancePage => IsOpen && _instance?._performancePage?.activeSelf == true;
     private static bool CollectiveControls => GameManager.GetLocalAircraft(out var aircraft) && MotionFlightController.UsesLiftCollective(aircraft);
@@ -60,6 +59,7 @@ internal sealed partial class WristMenu : MonoBehaviour
         if (_bindingVersion != bindingVersion || _menuProfile != config.ControllerBindings.EffectiveProfile || _menuLeft != menuLeft)
         {
             _toggle.Reset();
+            _back.Reset();
             _bindingVersion = bindingVersion;
             _menuProfile = config.ControllerBindings.EffectiveProfile;
             _menuLeft = menuLeft;
@@ -69,7 +69,8 @@ internal sealed partial class WristMenu : MonoBehaviour
                       (GameManager.controlMapper == null || !GameManager.controlMapper.isOpen);
         var recoveryMap = !cockpit && ControllerActions.MapAccessAvailable;
         _toggle.Update(config.ControllerBindings.PointerEnabled.Value && hand.Valid && !NativeHandOptionWheel.OwnsHand(menuLeft) &&
-            !CockpitMapInteraction.ReservesButton(menuLeft, menuBinding.Button, hand.NativeFrame) && (cockpit || recoveryMap || IsOpen && GameplayMenuAvailable),
+            !config.ControllerBindings.IsSuppressed(ControllerActionId.WristMenu) &&
+            (cockpit || recoveryMap || IsOpen && GameplayMenuAvailable),
             ControllerButtonNames.Resolve(menuBinding.Button, hand.NativeFrame) == ControllerButton.Trigger ? 0 : ControllerBindings.Read(hand, menuBinding.Button));
         var leftHand = menuLeft ? hand : TrackedControllers.Read(true);
         var rightHand = menuLeft ? TrackedControllers.Read(false) : hand;
@@ -100,6 +101,24 @@ internal sealed partial class WristMenu : MonoBehaviour
             Close();
             return;
         }
+        // The editor has its own history. Back out of its confirmation first
+        // instead of discarding the whole editor on a single secondary press.
+        var stick = StickLeft ? leftHand : rightHand;
+        _back.Update(stick.Valid && Bindings.PointerEnabled.Value && VrUiCursor.I?.PrimaryHeld != true &&
+            !CockpitHudWidgets.Editing && !NuclearOption.MissionEditorScripts.InputFieldChecker.InsideInputField,
+            ControllerBindings.Read(stick, ControllerActions.CockpitReturnButton));
+        if (_back.Pressed)
+        {
+            if (_bindingsPage?.activeInHierarchy == true && _bindingPanel != null)
+                _bindingPanel.Back();
+            else if (_history?.CanBack == true)
+                Back();
+            else
+            {
+                Close();
+                return;
+            }
+        }
         var camera = _openContext.Camera;
         foreach (var button in _cockpitButtons)
             if (button != null) button.interactable = OpenInCockpit;
@@ -108,13 +127,19 @@ internal sealed partial class WristMenu : MonoBehaviour
         foreach (var setting in _settingRefresh)
             if (setting.page.activeInHierarchy)
                 setting.refresh();
-        foreach (var item in _liveLabels)
-            if (item.label != null && item.label.gameObject.activeInHierarchy)
-            {
-                var text = item.text();
-                if (item.label.text != text)
-                    item.label.text = text;
-            }
+        // Secondary readouts can allocate formatted strings. Keep the
+        // pointer, selection, toggles and slider values on the input frame.
+        if (Time.unscaledTime >= _nextLabelRefresh)
+        {
+            _nextLabelRefresh = Time.unscaledTime + .1f;
+            foreach (var item in _liveLabels)
+                if (item.label != null && item.label.gameObject.activeInHierarchy)
+                {
+                    var text = item.text();
+                    if (item.label.text != text)
+                        item.label.text = text;
+                }
+        }
         if (_hoverButton != null && _flightPage?.activeSelf == true)
             _hoverButton.interactable = GameManager.GetLocalAircraft(out var hoverAircraft) &&
                 HoverAssist.UnavailableReason(hoverAircraft) == null;
@@ -127,10 +152,11 @@ internal sealed partial class WristMenu : MonoBehaviour
             {
                 _bindingHelp.text = HandHelp(true);
                 _throttleHelp!.text = HandHelp(false);
-                _helpFooter!.text = "Hold the assigned handle for flight actions.\n" +
-                    "Map: " + DescribeBinding(Bindings.Get(ControllerActionId.Map)) +
-                    " · View: " + DescribeBinding(Bindings.Get(ControllerActionId.WristMenu)) +
-                    "\nFree hand: click thumbstick for the option wheel.";
+                var layout = Bindings.EffectiveProfile == ControllerBindingProfile.Touch ? Bindings.TouchPreset.ToString() : "Frame";
+                _helpFooter!.text = layout + " · Map " + ActiveShortcut(ControllerActionId.Map) +
+                    " · View " + ActiveShortcut(ControllerActionId.WristMenu) +
+                    "\nOn map · Cancel " + ActiveShortcut(ControllerActionId.MapCancel) +
+                    "\nClick a free thumbstick for the wheel.";
             }
             RefreshBindingEditor();
             RefreshHudLayoutEditor();
@@ -149,44 +175,48 @@ internal sealed partial class WristMenu : MonoBehaviour
             _followHand = followHand;
             _anchored = false;
         }
+        // Freeze the panel during a drag or a temporary tracking loss.
+        // A new seat-anchored panel is positioned once, without smoothing.
         if (!_anchored || followHand && hand.Valid && VrUiCursor.I?.PrimaryHeld != true)
         {
+            var head = camera.transform.localPosition;
+            var look = camera.transform.localRotation;
             Vector3 position;
             Quaternion rotation;
             if (followHand && hand.Valid)
             {
                 position = hand.Position + new Vector3(0, .19f, .16f);
-                if (trackingRoot != null)
-                    position = trackingRoot.TransformPoint(position);
-                var forward = position - camera.transform.position;
-                rotation = forward.sqrMagnitude > .01f ? Quaternion.LookRotation(forward, camera.transform.up) : camera.transform.rotation;
+                var forward = position - head;
+                rotation = forward.sqrMagnitude > .01f ? Quaternion.LookRotation(forward, look * Vector3.up) : look;
             }
             else
             {
-                var up = trackingRoot != null ? trackingRoot.up : Vector3.up;
-                var forward = Vector3.ProjectOnPlane(camera.transform.forward, up);
+                var forward = Vector3.ProjectOnPlane(look * Vector3.forward, Vector3.up);
                 if (forward.sqrMagnitude < .01f)
-                    forward = trackingRoot != null ? trackingRoot.forward : Vector3.forward;
+                    forward = Vector3.forward;
                 forward.Normalize();
-                position = camera.transform.position + forward * .72f - up * .03f;
-                rotation = Quaternion.LookRotation(forward, up);
+                position = head + forward * .72f - Vector3.up * .03f;
+                rotation = Quaternion.LookRotation(forward, Vector3.up);
             }
-            var blend = _anchored ? FlightControlMath.SmoothingWeight(Time.unscaledDeltaTime, 14) : 1;
-            position = Vector3.Lerp(_panel!.transform.position, position, blend);
-            rotation = Quaternion.Slerp(_panel.transform.rotation, rotation, blend);
-            _menuPosition = trackingRoot != null ? trackingRoot.InverseTransformPoint(position) : position;
-            _menuRotation = trackingRoot != null ? Quaternion.Inverse(trackingRoot.rotation) * rotation : rotation;
-            _anchored = true;
+            if (_anchored)
+                WristMenuMotion.Follow(ref _menuPosition, ref _menuRotation, position, rotation, Time.unscaledDeltaTime);
+            else
+            {
+                _menuPosition = position;
+                _menuRotation = rotation;
+                _anchored = true;
+            }
         }
         _panel!.transform.SetPositionAndRotation(trackingRoot != null ? trackingRoot.TransformPoint(_menuPosition) : _menuPosition,
             trackingRoot != null ? trackingRoot.rotation * _menuRotation : _menuRotation);
-        if (_status != null)
+        var aircraft = OpenInCockpit ? CockpitProfiles.Instance?.AircraftName ?? "Cockpit" : null;
+        var slot = OpenInCockpit ? CockpitProfiles.ActiveSlot : 0;
+        var editing = CockpitHudWidgets.Editing;
+        if (_status != null && _statusKey != (aircraft, slot, editing))
         {
-            var status = _pageTitle + "\n" + (OpenInCockpit ? CockpitProfiles.Instance?.AircraftName ?? "Cockpit" : "Outside aircraft") +
-                " · Motion " + (config.MotionControls.Enabled.Value ? "ON" : "OFF") + "\n" +
-                (CockpitHudWidgets.Editing ? "Layout preview · Save or cancel when finished" : "Either hand: point + trigger · View closes this menu");
-            if (_status.text != status)
-                _status.text = status;
+            _statusKey = (aircraft, slot, editing);
+            var status = aircraft == null ? "Outside aircraft" : aircraft + "    /    Slot " + slot;
+            _status.text = editing ? status + "    /    Unsaved layout" : status;
         }
     }
 
@@ -202,6 +232,7 @@ internal sealed partial class WristMenu : MonoBehaviour
     private void Open()
     {
         if (!GameplayMenuAvailable) return;
+        _back.Reset();
         _layoutShortcut.Reset();
         if (DynamicMap.mapMaximized)
             SceneSingleton<DynamicMap>.i?.Minimize();
@@ -215,6 +246,7 @@ internal sealed partial class WristMenu : MonoBehaviour
             ShowLayoutControls();
         foreach (var button in _cockpitButtons)
             if (button != null) button.interactable = OpenInCockpit;
+        _statusKey = null;
         _panel.SetActive(true);
         _anchored = false;
         CursorManager.SetFlag(WristCursorFlag, true);
@@ -264,8 +296,8 @@ internal sealed partial class WristMenu : MonoBehaviour
             _ejectAircraft = null;
         if (_history.Current != _resetPage)
             _resetAircraft = null;
-        _pageTitle = _pageTitles[_history.Current];
-        _nextHelpRefresh = 0;
+        RefreshNavigation(_history.Current);
+        _nextLabelRefresh = _nextHelpRefresh = 0;
     }
     private void ShowFlightPage()
     {
@@ -310,10 +342,10 @@ internal sealed partial class WristMenu : MonoBehaviour
     {
         if (_panel != null)
             return;
-        _font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         _panel = new GameObject("NOVR Wrist Panel", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
         _panel.transform.SetParent(transform, false);
-        _panel.transform.localScale = Vector3.one * 0.0009f;
+        _panel.transform.localScale = Vector3.one * 0.00083f;
         var rect = (RectTransform)_panel.transform;
         rect.sizeDelta = new Vector2(WristMenuNavigation.PanelWidth, WristMenuNavigation.PanelHeight);
         var canvas = _panel.GetComponent<Canvas>();
@@ -322,10 +354,15 @@ internal sealed partial class WristMenu : MonoBehaviour
         canvas.overrideSorting = true;
         canvas.sortingOrder = 500;
         var background = _panel.AddComponent<Image>();
-        background.color = new Color(0.025f, 0.045f, 0.055f, 1f);
-        _status = Label(rect, "", new Vector2(0, 279), new Vector2(620, 81), 19);
-        ViewMenuControls.Panel(rect, "Header divider", new Vector2(0, 234), new Vector2(620, 2), ViewMenuControls.Accent);
-        ViewMenuControls.Panel(rect, "Footer divider", new Vector2(0, -252), new Vector2(620, 2), ViewMenuControls.Accent);
+        background.color = new Color(.034f, .066f, .10f, 1);
+        ViewMenuControls.Panel(rect, "Navigation", new Vector2(-331, 0), new Vector2(220, 724), RailColor);
+        ViewMenuControls.Panel(rect, "Header", new Vector2(0, 326), new Vector2(884, 72), RailColor);
+        var brand = ViewMenuControls.Text(rect, _font, "NOVR", new Vector2(-331, 327), new Vector2(186, 56), 29);
+        brand.color = ViewMenuControls.Mint;
+        brand.fontStyle = FontStyle.Bold;
+        _status = ViewMenuControls.Text(rect, _font, "", new Vector2(106, 326), new Vector2(620, 54), 21, TextAnchor.MiddleRight);
+        _title = ViewMenuControls.Text(rect, _font, "", new Vector2(106, 264), new Vector2(620, 48), 26);
+        ViewMenuControls.Panel(rect, "Footer divider", new Vector2(0, -266), new Vector2(848, 2), RowColor);
         var home = BuildHomePage();
         BuildSeatPage();
         BuildResetPage();
@@ -335,12 +372,10 @@ internal sealed partial class WristMenu : MonoBehaviour
         BuildThrottlePage();
         CreateBindingPages();
         BuildGuidePage();
-        BuildMenuOptionsPage();
         BuildHandsPage();
         BuildHandPositionPage();
         BuildHandAnglesPage();
         BuildHudPage();
-        BuildAlertsPage();
         CreateHudLayoutPages();
         BuildSymbolsPage();
         BuildLookCuePage();
@@ -349,10 +384,7 @@ internal sealed partial class WristMenu : MonoBehaviour
         BuildFeedbackPage();
 
         _history = new MenuHistory<GameObject>(home);
-        _backButton = AddButton(rect, "Back", 0, 8, Back, 3).transform.parent.GetComponent<Button>();
-        AddButton(rect, "Home", 1, 8, Home, 3);
-        var closeButton = AddButton(rect, "Close", 2, 8, Close, 3).transform.parent.GetComponent<Button>();
-        NativeButtonFeedback.Configure(closeButton, new Color(.19f, .25f, .28f));
+        CreateNavigation(rect);
         Home();
         LayerHelper.SetLayerRecursive(_panel.transform, LayerHelper.GetVrUiLayer());
     }
@@ -361,6 +393,7 @@ internal sealed partial class WristMenu : MonoBehaviour
     {
         var page = new GameObject(title, typeof(RectTransform));
         page.transform.SetParent(_panel!.transform, false);
+        ((RectTransform)page.transform).anchoredPosition = new Vector2(WristMenuNavigation.ContentX, 0);
         page.SetActive(false);
         _pageTitles.Add(page, title);
         return page;

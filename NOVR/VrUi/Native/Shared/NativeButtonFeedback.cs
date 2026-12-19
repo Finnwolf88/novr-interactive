@@ -8,11 +8,8 @@ public sealed class NativeButtonFeedback : MonoBehaviour, IPointerEnterHandler, 
 {
     private static readonly Color DefaultDisabledColor = new(0.16f, 0.18f, 0.19f, 0.55f);
 
-    private Button? _button;
-    private RectTransform? _rectTransform;
+    private Selectable? _control;
     private Outline? _outline;
-    private Vector3 _baseScale = Vector3.one;
-    private bool _hasBaseScale;
     private bool _hovered;
     private bool _pressed;
 
@@ -36,9 +33,16 @@ public sealed class NativeButtonFeedback : MonoBehaviour, IPointerEnterHandler, 
             button.targetGraphic.color = Color.white;
         }
 
-        var feedback = button.GetComponent<NativeButtonFeedback>() ??
-                       button.gameObject.AddComponent<NativeButtonFeedback>();
-        feedback.Bind(button);
+        Highlight(button);
+    }
+
+    // The entire row receives a trigger hit. Outline the same bounds for
+    // sliders and switches without retinting their thumb or changing layout.
+    internal static void Highlight(Selectable control)
+    {
+        var feedback = control.GetComponent<NativeButtonFeedback>() ??
+                       control.gameObject.AddComponent<NativeButtonFeedback>();
+        feedback.Bind(control);
     }
 
     public static void SetNormalColor(Button button, Color normalColor, Color? disabledColor = null)
@@ -58,98 +62,71 @@ public sealed class NativeButtonFeedback : MonoBehaviour, IPointerEnterHandler, 
 
     private void Awake()
     {
-        Bind(GetComponent<Button>());
-    }
-
-    private void OnEnable()
-    {
-        _hovered = false;
-        _pressed = false;
-        if (_rectTransform != null)
-        {
-            if (!_hasBaseScale)
-            {
-                CaptureBaseScale();
-            }
-            else
-            {
-                _rectTransform.localScale = _baseScale;
-            }
-        }
+        Bind(GetComponent<Selectable>());
     }
 
     private void OnDisable()
     {
-        _hovered = false;
-        _pressed = false;
-        if (_rectTransform != null && _hasBaseScale)
-        {
-            _rectTransform.localScale = _baseScale;
-        }
+        _hovered = _pressed = false;
+        if (_outline != null)
+            _outline.enabled = false;
     }
 
-    private void Bind(Button? button)
+    private void Bind(Selectable? control)
     {
-        var buttonChanged = _button != button;
-        _button = button;
-        _rectTransform ??= (RectTransform)transform;
-        _outline ??= gameObject.GetComponent<Outline>() ?? gameObject.AddComponent<Outline>();
-        _outline.effectColor = new Color(1f, 1f, 1f, 0.34f);
-        _outline.effectDistance = new Vector2(2f, -2f);
-        _outline.enabled = false;
-        if (buttonChanged || !_hasBaseScale)
+        _control = control;
+        if (_outline == null)
         {
-            CaptureBaseScale();
+            _outline = gameObject.GetComponent<Outline>() ?? gameObject.AddComponent<Outline>();
+            _outline.effectDistance = new Vector2(2f, -2f);
         }
-    }
-
-    private void CaptureBaseScale()
-    {
-        if (_rectTransform == null)
-            return;
-
-        _baseScale = _rectTransform.localScale;
-        _hasBaseScale = true;
+        Refresh();
     }
 
     public void OnPointerEnter(PointerEventData eventData)
     {
         _hovered = true;
+        Refresh();
     }
 
     public void OnPointerExit(PointerEventData eventData)
     {
         _hovered = false;
-        _pressed = false;
+        Refresh();
     }
 
     public void OnPointerDown(PointerEventData eventData)
     {
         _pressed = true;
+        Refresh();
     }
 
     public void OnPointerUp(PointerEventData eventData)
     {
         _pressed = false;
+        Refresh();
     }
 
     private void Update()
     {
-        if (_button == null || _rectTransform == null || _outline == null)
+        if (_hovered)
+            Refresh();
+    }
+
+    private void Refresh()
+    {
+        if (_outline == null)
             return;
-
-        var active = _button.interactable;
-        var targetScale = _baseScale;
-        if (active && _pressed)
+        // The pointer intersects the button's RectTransform directly. A
+        // scale animation there can turn a stationary edge press into a miss.
+        var active = _hovered && _control != null && _control.isActiveAndEnabled && _control.IsInteractable();
+        if (_outline.enabled != active)
+            _outline.enabled = active;
+        if (active)
         {
-            targetScale = _baseScale * 0.965f;
+            var alpha = _pressed ? .85f : .34f;
+            if (_outline.effectColor.a != alpha)
+                _outline.effectColor = new Color(1f, 1f, 1f, alpha);
         }
-        else if (active && _hovered)
-        {
-            targetScale = _baseScale * 1.025f;
-        }
-
-        _rectTransform.localScale = Vector3.Lerp(_rectTransform.localScale, targetScale, Time.unscaledDeltaTime * 18f);
-        _outline.enabled = active && (_hovered || _pressed);
     }
 }

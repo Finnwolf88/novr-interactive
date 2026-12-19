@@ -195,23 +195,32 @@ internal static class PatchCompatibility
             failures.Add("Foreground overlay depth-clear contract changed.");
         if (verified < 20)
             throw new Exception($"Only {verified} patch targets were checked; wrong build?");
-        // These nested native types are private, so their Harmony targets are
-        // resolved dynamically. Verify return values and injected fields too.
-        var radarWarning = game.MainModule.Types.Single(t => t.Name == "RadarWarning");
-        foreach (var name in new[] { "RadarWarningIcon", "JammingIcon" })
-        {
-            var icon = radarWarning.NestedTypes.Single(t => t.Name == name);
-            var position = icon.Methods.Single(m => m.Name == "Position");
-            if (position.ReturnType.FullName != "System.Boolean" || position.Parameters.Count != 0 ||
-                icon.Fields.Single(f => f.Name == "image").FieldType.FullName != "UnityEngine.UI.Image" ||
-                (name == "JammingIcon" && icon.Fields.Single(f => f.Name == "text").FieldType.FullName != "UnityEngine.UI.Text"))
-                failures.Add("Native threat-graphic contract changed: " + name);
-        }
         var selector = game.MainModule.Types.Single(t => t.Name == "CombatHUD").Methods.Single(m => m.Name == "TargetSelect").Body.Instructions;
         var acquisitionSites = selector.Count(i => i.OpCode == Mono.Cecil.Cil.OpCodes.Ldc_R4 && i.Operand is float f && f == 100 &&
             i.Next?.Operand is MethodReference call && call.DeclaringType.Name == "FastMath" && call.Name == "InRange");
-        if (acquisitionSites != 1)
-            failures.Add("Native optical selection acquisition-circle IL contract changed.");
+        // Legacy canvas, physical markers, and the physical tracking fallback
+        // each have a 100-unit gate. Only the first uses NOVR's marker images.
+        if (acquisitionSites != 3 ||
+            !selector.Any(i => i.Operand is MethodReference m && m.Name == "get_drawUnitMarkers") ||
+            !selector.Any(i => i.Operand is MethodReference m && m.DeclaringType.Name == "PhysicalHUDMarkerManager" &&
+                m.Name == "get_ActiveMarkers"))
+            failures.Add("Native canvas/physical acquisition branches or radius changed.");
+        var hudMode = game.MainModule.GetType("NuclearOption.PhysicalHUD.HUDModeManager");
+        var setMode = hudMode?.Methods.SingleOrDefault(m => m.Name == "SetMode" && m.IsPublic && !m.IsStatic &&
+            m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "NuclearOption.PhysicalHUD.HUDMode");
+        if (hudMode == null || setMode == null ||
+            !setMode.Body.Instructions.Any(i => i.Operand is MethodReference call && call.Name == "ApplyModeState") ||
+            !hudMode.Methods.Any(m => m.Name == "ApplyModeState" && m.Body.Instructions.Any(i =>
+                i.Operand is MethodReference call && call.DeclaringType.Name == "FlightHud" && call.Name == "SetLegacyHUDVisible")))
+            failures.Add("Game HUD mode switching no longer controls the legacy flight canvas.");
+        // HudModeNotice relies on the immediate notification preceding any HUD callbacks.
+        var beforeApply = setMode?.Body.Instructions.TakeWhile(i => i.Operand is not MethodReference { Name: "ApplyModeState" }).ToArray();
+        if (beforeApply == null || !beforeApply.Any(i => i.Operand is "HUD Mode: {0}") ||
+            !beforeApply.Any(i => i.Operand is MethodReference { FullName: "System.Void GameplayUI::GameMessage(System.String)" }) ||
+            !gameplayUi.Fields.Any(f => f.Name == "MessageUI" && f.IsPublic && !f.IsStatic && f.FieldType.FullName == "MessageUI") ||
+            !gameplayUi.Methods.Any(m => m.FullName == "System.Void GameplayUI::GameMessage(System.String)" &&
+                m.Body.Instructions.Any(i => i.Operand is MethodReference { FullName: "System.Void MessageUI::GameMessage(System.String)" })))
+            failures.Add("Native HUD mode notification format or delivery has changed.");
         var combatHud = game.MainModule.Types.Single(t => t.Name == "CombatHUD");
         var selectTarget = combatHud.Methods.Single(m => m.Name == "TargetSelect");
         var selectUnit = combatHud.Methods.Single(m => m.Name == "SelectUnit");
@@ -219,6 +228,10 @@ internal static class PatchCompatibility
             selectTarget.Parameters[0].ParameterType.FullName != "System.Boolean" || selectTarget.Parameters[0].Name != "paint" ||
             !selectUnit.IsPublic || selectUnit.Parameters.Count != 1 || selectUnit.Parameters[0].ParameterType.FullName != "Unit")
             failures.Add("Native gaze-selection method contract changed.");
+        foreach (var method in new[] { selectTarget, selectUnit })
+            if (!method.Body.Instructions.Any(i => i.OpCode == Mono.Cecil.Cil.OpCodes.Ldsfld &&
+                i.Operand is FieldReference f && f.DeclaringType.Name == "BootHandler" && f.Name == "IsBooting"))
+                failures.Add($"Native {method.Name} boot gate changed.");
         var selectCalls = selectUnit.Body.Instructions.Select(i => i.Operand).OfType<MethodReference>().ToArray();
         if (!selectCalls.Any(m => m.DeclaringType.Name == "HUDUnitMarker" && m.Name == "SelectMarker") ||
             !selectCalls.Any(m => m.DeclaringType.Name == "WeaponManager" && m.Name == "AddTargetList") ||
@@ -227,14 +240,18 @@ internal static class PatchCompatibility
         // The weapon-switch styling postfix reads weaponState after the native
         // method returns, so every widget the game creates must be stored there
         // by ShowWeaponStation itself, after an Instantiate in the same method.
-        var weaponStateWriters = combatHud.Methods.Where(m => m.HasBody && m.Body.Instructions.Any(i =>
-            i.OpCode == Mono.Cecil.Cil.OpCodes.Stfld && i.Operand is FieldReference f &&
-            f.Name == "weaponState" && f.DeclaringType.Name == "CombatHUD")).ToArray();
+        // RemoveAircraft also writes the field in 0.35, but only to clear it.
+        var widgetStores = combatHud.Methods.Where(m => m.HasBody)
+            .SelectMany(m => m.Body.Instructions.Where(i => i.OpCode == Mono.Cecil.Cil.OpCodes.Stfld &&
+                i.Operand is FieldReference f && f.Name == "weaponState" && f.DeclaringType.Name == "CombatHUD")
+                .Select(i => (Method: m, Store: i))).ToArray();
         var showStation = combatHud.Methods.SingleOrDefault(m => m.Name == "ShowWeaponStation");
         if (showStation == null || !showStation.IsPublic || showStation.IsStatic || showStation.Parameters.Count != 1 ||
             showStation.Parameters[0].ParameterType.FullName != "WeaponStation" ||
-            weaponStateWriters.Length != 1 || weaponStateWriters[0] != showStation ||
-            !showStation.Body.Instructions.Any(i => i.Operand is MethodReference m && m.Name == "Instantiate"))
+            widgetStores.Any(s => s.Method != showStation &&
+                (s.Method.Name != "RemoveAircraft" || s.Store.Previous?.OpCode != Mono.Cecil.Cil.OpCodes.Ldnull)) ||
+            !widgetStores.Any(s => s.Method == showStation && showStation.Body.Instructions.Any(i =>
+                i.Offset < s.Store.Offset && i.Operand is MethodReference m && m.Name == "Instantiate")))
             failures.Add("Native weapon widgets are no longer created only in CombatHUD.ShowWeaponStation; the switch styling patch needs review.");
         var addTarget = game.MainModule.Types.Single(t => t.Name == "WeaponManager").Methods.Single(m => m.Name == "AddTargetList");
         if (!addTarget.Body.Instructions.Any(i => i.Operand is MethodReference m &&
@@ -323,10 +340,15 @@ internal static class PatchCompatibility
     private static void VerifyDynamicMapContracts(AssemblyDefinition game, List<string> failures)
     {
         var dynamicMap = game.MainModule.Types.Single(t => t.FullName == "DynamicMap");
-        var spawnIcon = dynamicMap.Methods.SingleOrDefault(m => m.Name == "SpawnIconForUnit");
-        if (spawnIcon == null || spawnIcon.IsStatic || spawnIcon.ReturnType.FullName != "UnitMapIcon" ||
-            spawnIcon.Parameters.Count != 1 || spawnIcon.Parameters[0].ParameterType.FullName != "Unit")
-            failures.Add("Native DynamicMap.SpawnIconForUnit signature or return type changed; map-icon spawn placement patch needs review.");
+        var spawnIcon = dynamicMap.Methods.SingleOrDefault(m => m.Name == "TrySpawnIcon");
+        if (spawnIcon == null || spawnIcon.IsStatic || spawnIcon.ReturnType.FullName != "System.Boolean" ||
+            spawnIcon.Parameters.Count != 2 || spawnIcon.Parameters[0].ParameterType.FullName != "Unit" ||
+            !spawnIcon.Parameters[1].IsOut || spawnIcon.Parameters[1].ParameterType.FullName != "UnitMapIcon&")
+            failures.Add("Native DynamicMap.TrySpawnIcon(Unit, out UnitMapIcon) contract changed.");
+
+        var mapChanged = dynamicMap.Fields.SingleOrDefault(f => f.Name == "onMapChanged");
+        if (mapChanged == null || mapChanged.IsStatic || mapChanged.FieldType.FullName != "System.Action")
+            failures.Add("Native VR zoom requires an instance onMapChanged event on DynamicMap.");
 
         var mapControls = dynamicMap.Methods.SingleOrDefault(m => m.Name == "MapControls");
         if (mapControls?.HasBody != true ||

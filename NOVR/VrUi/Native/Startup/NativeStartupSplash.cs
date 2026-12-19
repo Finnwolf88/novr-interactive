@@ -105,7 +105,7 @@ internal sealed class NativeStartupSplash
         if (_fallbackEvents != null && Time.unscaledTime >= _nextEventScan)
         {
             _nextEventScan = Time.unscaledTime + .5f;
-            foreach (var system in UnityEngine.Object.FindObjectsOfType<EventSystem>())
+            foreach (var system in UnityEngine.Object.FindObjectsByType<EventSystem>(FindObjectsSortMode.InstanceID))
                 if (system != _fallbackEvents && system.isActiveAndEnabled)
                 {
                     ReleaseFallbackEvents();
@@ -196,7 +196,7 @@ internal sealed class NativeStartupSplash
         var rect = Rect(name, parent, position, size);
         var text = rect.gameObject.AddComponent<Text>();
         text.text = value;
-        text.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         text.fontSize = font;
         text.alignment = TextAnchor.MiddleCenter;
         text.color = color;

@@ -130,7 +130,8 @@ internal sealed class ControllerDiagramView
             var frame = _profiles[i] == ControllerBindingProfile.Frame;
             _hands[i].SetActive(left == _left);
             _cards[i].gameObject.SetActive(!frame);
-            _tabs[i].text = (left ? "LEFT" : "RIGHT") + " · " + (stickLeft == left ? "STICK" : "THROTTLE") + "\n" + (frame ? "Steam Frame" : "Touch / Quest");
+            _tabs[i].text = (left ? "LEFT" : "RIGHT") + " · " + (stickLeft == left ? "STICK" : "THROTTLE") + "\n" +
+                (frame ? "Steam Frame" : bindings.EffectiveProfile == ControllerBindingProfile.Touch ? "Touch · " + bindings.TouchPreset : "Touch / Quest");
             NativeButtonFeedback.SetNormalColor(_tabButtons[i], left == _left ? new Color(.24f, .47f, .56f) : new Color(.1f, .24f, .29f));
             for (var view = 0; view < 2; view++)
             {
@@ -157,12 +158,17 @@ internal sealed class ControllerDiagramView
                 var columnLeft = position.x < 0;
                 ((RectTransform)item.Button.transform).anchoredPosition = position;
                 var system = !frame && !left && item.Value == ControllerButton.Menu;
-                item.Button.interactable = !system;
+                var unavailable = item.Value.HasValue && !system && !bindings.IsButtonAvailable(
+                    new ControllerActionBinding(item.Value.Value, left ? ControllerHandRole.Left : ControllerHandRole.Right), stickLeft);
+                item.Button.interactable = !system && !unavailable;
                 item.Name.text = item.Value == null ? "Grip" : system ? "System" : ControllerDiagramModel.ShortButton(item.Value.Value, left, _profiles[i]);
                 var assigned = item.Value == null || system ? Array.Empty<ControllerActionId>() : ControllerDiagramModel.Assigned(left, item.Value.Value, _profiles[i], stickLeft, bindings.Get);
-                item.Action.text = item.Value == null ? "Fixed · hold handle" : system ? "Headset only" : assigned.Length == 0 ? "Unassigned" :
-                    ControllerDiagramModel.ShortAction(assigned[0]) + (assigned.Length > 1 ? " +" : "");
-                if (item.Value == ControllerButton.StickClick && assigned.Length == 0)
+                var blocked = Array.Exists(assigned, bindings.IsSuppressed);
+                item.Action.text = item.Value == null ? "Fixed · hold handle" : system ? "Headset only" : unavailable ? "Unavailable" : assigned.Length == 0 ? "Unassigned" :
+                    blocked ? "Blocked · edit" : ControllerDiagramModel.ShortAction(assigned[0]) +
+                    (assigned.Length == 2 ? " / " + ControllerDiagramModel.ShortAction(assigned[1]) : assigned.Length > 2 ? " +" : "");
+                item.Action.color = blocked || unavailable ? new Color(1f, .78f, .43f) : Color.white;
+                if (!unavailable && item.Value == ControllerButton.StickClick && assigned.Length == 0)
                     item.Action.text = "Free: wheel";
                 NativeButtonFeedback.SetNormalColor(item.Button, _selectedLeft == left && _selectedButton == item.Value ? new Color(.24f, .47f, .56f) : new Color(.1f, .24f, .29f));
                 item.LiveRing.rectTransform.anchoredPosition = ControllerDiagramImages.Endpoint(frame, left, item.Value);

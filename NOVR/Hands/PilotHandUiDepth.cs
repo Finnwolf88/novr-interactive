@@ -140,8 +140,14 @@ internal sealed class PilotHandUiDepth : MonoBehaviour
     // when the installed shader lacks what the recipe needs.
     internal static Material? CreateDepthMaterial(string name)
     {
+        var cached = Rendering.VrShaderWarmup.CopyDepth();
+        if (cached != null)
+        {
+            cached.name = name;
+            return cached;
+        }
         var shader = Shader.Find("Universal Render Pipeline/Lit");
-        if (shader != null)
+        if (shader != null && shader.isSupported)
         {
             var material = new Material(shader) { name = name, renderQueue = (int)RenderQueue.Geometry };
             // The installed Lit DepthOnly pass writes the red channel. Use its

@@ -44,7 +44,7 @@ internal sealed class HudWidgetProfiles
 {
     internal const float MinScale = .35f, MaxScale = 3f, MinOpacity = .25f;
     internal const float MinTextScale = .65f, MaxTextScale = 1.5f;
-    internal static bool SupportsTextSize(string id) => id == "feed" || id == "objectives";
+    internal static bool SupportsTextSize(string id) => id == "feed";
     internal static float SanitizeTextScale(float value) => Bound(value, MinTextScale, MaxTextScale, 1);
     internal static readonly string[] Ids = HudWidgetCatalog.CreateIds();
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
@@ -61,15 +61,6 @@ internal sealed class HudWidgetProfiles
         _config = config;
     }
     private static readonly Dictionary<string, HudWidgetPose> Factory = HudWidgetCatalog.CreateDefaults();
-    private static readonly Dictionary<string, HudWidgetPose> LegacyFactory = new(StringComparer.Ordinal)
-    {
-        ["weapons"] = new(new Vector3(.34f, -.34f, .75f), new Vector3(0, 12, 0)),
-        ["countermeasures"] = new(new Vector3(-.34f, -.32f, .75f), new Vector3(0, -12, 0)),
-        ["power"] = new(new Vector3(-.34f, -.43f, .75f), new Vector3(0, -12, 0)),
-        ["threats"] = new(new Vector3(-.27f, -.12f, .85f), new Vector3(0, -12, 0)),
-        ["ew"] = new(new Vector3(-.54f, -.31f, .85f), new Vector3(0, -20, 0)),
-        ["feed"] = new(new Vector3(.27f, -.12f, .85f), new Vector3(0, 12, 0))
-    };
     internal static Dictionary<string, HudWidgetPose> FactoryDefaults => new(Factory, StringComparer.Ordinal);
     internal static string Label(string id) => HudWidgetCatalog.Label(id);
     internal Dictionary<string, HudWidgetPose> Load(string? aircraftKey, int slot = 1)
@@ -86,24 +77,6 @@ internal sealed class HudWidgetProfiles
         return !string.IsNullOrEmpty(aircraftKey) && Aircraft(aircraftKey!, slot).Override.Value;
     }
     internal bool HasSavedLayout(string? aircraftKey, int slot = 1) => HasOverride(aircraftKey, slot);
-    internal bool NeedsAuxiliaryPlacement(string? aircraftKey, int slot = 1)
-    {
-        ValidateSlot(slot);
-        if (string.IsNullOrEmpty(aircraftKey))
-            return false;
-        var profile = Aircraft(aircraftKey!, slot);
-        return profile.Override.Value && profile.Poses["auxiliary"].Value.Length == 0;
-    }
-
-    // A pre-existing saved slot has no seated origin to reuse for newly added
-    // widgets. Capture only this new pose once; never rewrite its other entries.
-    internal void InitializeAuxiliary(string aircraftKey, HudWidgetPose pose, int slot = 1)
-    {
-        if (!NeedsAuxiliaryPlacement(aircraftKey, slot))
-            return;
-        Aircraft(aircraftKey, slot).Poses["auxiliary"].Value = Encode(Sanitize("auxiliary", pose));
-        _config.Save();
-    }
     internal void Save(string aircraftKey, Dictionary<string, HudWidgetPose> poses, int slot = 1)
     {
         ValidateSlot(slot);
@@ -149,33 +122,12 @@ internal sealed class HudWidgetProfiles
     private Dictionary<string, ConfigEntry<string>> BindPoses(string section)
     {
         var entries = new Dictionary<string, ConfigEntry<string>>(StringComparer.Ordinal);
-        var factory = FactoryDefaults;
+        // Bind only the three live IDs. BepInEx preserves the rest as orphan
+        // entries. Never reinterpret a saved slot as an untouched default.
         foreach (var id in Ids)
-            entries.Add(id, _config.Bind(section, id, id == "auxiliary" ? "" : Encode(factory[id]),
+            entries.Add(id, _config.Bind(section, id, Encode(Factory[id]),
                 Label(id) + ": original cockpit x/y/z, pitch/yaw/roll, scale, opacity, background, visible; optional map aspect ratio, anchor, wrist-local x/y/z, pitch/yaw/roll, wrist scale and text size. Managed by View > Edit layout."));
-        MigrateUntouchedDefaults(section, entries);
         return entries;
-    }
-    private void MigrateUntouchedDefaults(string section, Dictionary<string, ConfigEntry<string>> entries)
-    {
-        var applied = _config.Bind(section, "Compact reachable defaults applied", false,
-            "One-time update of untouched 0.4.7.11 widgets to smaller, closer, forward-facing positions. Custom values are preserved.");
-        if (applied.Value)
-            return;
-        var changed = false;
-        foreach (var legacy in LegacyFactory)
-        {
-            // Exact stored stock values only. Even appearance-only customizations
-            // retain their complete pose; later intentional stock restores are
-            // protected by the per-section migration flag.
-            if (entries[legacy.Key].Value != Encode(legacy.Value))
-                continue;
-            entries[legacy.Key].Value = Encode(Factory[legacy.Key]);
-            changed = true;
-        }
-        applied.Value = true;
-        if (changed)
-            _config.Save();
     }
     private static Dictionary<string, HudWidgetPose> Read(Dictionary<string, ConfigEntry<string>> entries, Dictionary<string, HudWidgetPose> fallback)
     {

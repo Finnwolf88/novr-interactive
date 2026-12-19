@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 
@@ -26,7 +27,11 @@ internal static class VrModeRestart
         string? failure;
         try
         {
-            failure = Restart(D3D11Startup.CurrentContext(false), flat, D3D11Startup.StartReplacement, QuitApplication, Debug.LogWarning);
+            var request = Environment.GetEnvironmentVariable("NOVR_RESTART_REQUEST");
+            if (!string.IsNullOrEmpty(request))
+                failure = RequestLauncherRestart(request!, Environment.GetEnvironmentVariable("NOVR_LAUNCH_MODE"), flat, QuitApplication);
+            else
+                failure = Restart(D3D11Startup.CurrentContext(false), flat, D3D11Startup.StartReplacement, QuitApplication, Debug.LogWarning);
         }
         catch (Exception exception)
         {
@@ -35,6 +40,32 @@ internal static class VrModeRestart
         }
         _started = failure == null;
         return failure;
+    }
+
+    // Only the launching script owns the next process. The request contains
+    // a single mode token, and the script waits for a clean exit before acting.
+    internal static string? RequestLauncherRestart(string path, string? current, bool flat, Action quit)
+    {
+        if (!Path.IsPathRooted(path) || current != (flat ? "vr" : "flat"))
+            return "Launch mode changed. Close the game and start the desired preview again.";
+        bool created = false;
+        try
+        {
+            using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                var bytes = System.Text.Encoding.ASCII.GetBytes(flat ? "flat\n" : "vr\n");
+                file.Write(bytes, 0, bytes.Length);
+            }
+            quit();
+            return null;
+        }
+        catch (Exception)
+        {
+            if (created)
+                try { File.Delete(path); } catch (IOException) { }
+            return "The launcher could not switch modes. Close the game and relaunch from the preview folder.";
+        }
     }
 
     private static void QuitApplication()
@@ -60,7 +91,7 @@ internal static class VrModeRestart
                 return "NOVR cannot restart the game from here. " + fallback;
             var arguments = flat
                 ? GraphicsStartupProtocol.BuildFlatArguments(context.Arguments)
-                : GraphicsStartupProtocol.BuildVrArguments(context.Arguments);
+                : GraphicsStartupProtocol.BuildVrArguments(context.Arguments, context.ProtonVulkan);
             if (!start(context, arguments))
                 return "The restart did not start. " + fallback;
         }

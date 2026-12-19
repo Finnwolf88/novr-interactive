@@ -18,6 +18,25 @@ internal static class NativeRootLifetimeChecks
         var root = new NativeVrUiRoot();
         root.CreatePresentationForCheck();
         root.EnableForCheck();
+        root.MenuFrameForCheck(xr: true, ready: true);
+        Check(root.AnchorCaptures.SequenceEqual(new[] { false }), "Startup waits one frame for the camera pose");
+        root.MenuFrameForCheck(xr: true, ready: false);
+        root.MenuFrameForCheck(xr: true, ready: true);
+        root.MenuFrameForCheck(xr: true, ready: false);
+        root.MenuFrameForCheck(xr: true, ready: true);
+        Check(root.AnchorCaptures.SequenceEqual(new[] { false, true }),
+            "The first usable pose anchors once and dashboard focus changes do not move the menu");
+        root.MenuFrameForCheck(xr: false, ready: true);
+        root.MenuFrameForCheck(xr: true, ready: false);
+        Check(root.AnchorCaptures.Count == 2, "A stale pose during shutdown or partial tracking cannot reanchor");
+        root.MenuFrameForCheck(xr: true, ready: true);
+        root.MenuFrameForCheck(xr: true, ready: true);
+        Check(root.AnchorCaptures.SequenceEqual(new[] { false, true, true }),
+            "An open menu adopts the next session's first tracked pose exactly once");
+        root.MenuFrameForCheck(xr: false, ready: false, visible: false);
+        root.MenuFrameForCheck(xr: true, ready: true);
+        Check(root.AnchorCaptures.Count == 4 && root.AnchorCaptures[^1],
+            "A stock dialog cannot hide a change of tracking origin");
         root.QueueRecenterForCheck();
         root.DisableForCheck();
         Check(!root.RecenterPendingForCheck, "Owner disable must discard the queued recenter");
@@ -32,6 +51,9 @@ internal static class NativeRootLifetimeChecks
             "A retained adapter cannot reactivate or suppress menus after owner disable");
 
         root.EnableForCheck();
+        root.MenuFrameForCheck(xr: true, ready: true);
+        Check(root.AnchorCaptures.Count == 5 && !root.AnchorCaptures[^1],
+            "A reenabled owner discards its old camera anchor");
         Check(root.ActionsForCheck.Subscribers == 1 && SceneManager.Subscribers == subscribers + 3,
             "Reenable restores exactly one action callback and scene observer");
         root.ActionsForCheck.Raise(NativeGameAction.SinglePlayer);
@@ -93,6 +115,11 @@ internal static class RootLifetimeBoundary
     internal static readonly List<string> Events = new();
 }
 
+namespace UnityEngine.XR
+{
+    internal static class XRSettings { internal static bool enabled; }
+}
+
 namespace NOVR
 {
     // The owning MonoBehaviour's lifecycle is production-linked. Configuration
@@ -139,6 +166,16 @@ namespace NOVR.VrUi.Native
     }
     public partial class NativeVrUiRoot
     {
+        private bool MenuPoseReady;
+        internal readonly List<bool> AnchorCaptures = new();
+        private void CaptureMenuAnchor(bool tracked) => AnchorCaptures.Add(tracked);
+        internal void MenuFrameForCheck(bool xr, bool ready, bool visible = true)
+        {
+            UnityEngine.XR.XRSettings.enabled = xr;
+            MenuPoseReady = ready;
+            ObserveMenuSession();
+            if (visible) UpdateMenuAnchor();
+        }
         private readonly NativeGameActionAdapter _actions = new();
         private readonly NativeMainCanvasDiscovery _mainCanvasDiscovery = new();
         private NativeStartupSplash? _startupSplash;

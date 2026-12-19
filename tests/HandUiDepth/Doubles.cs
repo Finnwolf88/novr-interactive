@@ -183,6 +183,7 @@ namespace UnityEngine
     {
         private static readonly Dictionary<string, int> PropertyIds = new();
         private static readonly List<string> PropertyNames = new();
+        public bool isSupported = true;
         internal static bool Available = true, Forward = true;
         internal static readonly HashSet<string> MissingProperties = new();
         public static Shader? Find(string name) => Available ? new Shader { name = name } : null;
@@ -207,7 +208,18 @@ namespace UnityEngine
         internal readonly Dictionary<string, Texture2D> Textures = new();
         internal readonly HashSet<string> Keywords = new();
         internal readonly Dictionary<string, bool> Passes = new();
+        public bool enableInstancing;
         public Material(Shader shader) => this.shader = shader;
+        public Material(Material source)
+        {
+            shader = source.shader;
+            renderQueue = source.renderQueue;
+            enableInstancing = source.enableInstancing;
+            foreach (var entry in source.Floats) Floats.Add(entry.Key, entry.Value);
+            foreach (var entry in source.Colors) Colors.Add(entry.Key, entry.Value);
+            foreach (var entry in source.Textures) Textures.Add(entry.Key, entry.Value);
+            Keywords.UnionWith(source.Keywords);
+        }
         public bool HasProperty(string property) => !Shader.MissingProperties.Contains(property);
         public bool HasProperty(int propertyId) =>
             Shader.PropertyName(propertyId) is string property && HasProperty(property);
@@ -273,6 +285,7 @@ namespace UnityEngine
     }
     public static class Debug
     {
+        public static void Log(string message) { }
         public static int Warnings; public static void LogWarning(string value) => Warnings++;
     }
     [AttributeUsage(AttributeTargets.Class)]

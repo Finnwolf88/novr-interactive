@@ -4,12 +4,11 @@ using UnityEngine.UI;
 
 namespace NOVR.MotionControls;
 
-// At the unchanged 3 m depth / .001 canvas scale, the 60-unit cue spans about
-// 1.15 degrees across. Its centre also defines the selection ray.
+// The 60-unit cue spans about 1.15 degrees. Its centre defines the selection ray.
 internal sealed class GazeRingGraphic : MaskableGraphic
 {
     private GazeCueShape _shape;
-    internal static GameObject Create(Transform parent)
+    internal static GazeRingGraphic Create(Transform parent)
     {
         var go = new GameObject("Look direction cue", typeof(RectTransform));
         var rect = (RectTransform)go.transform;
@@ -19,12 +18,10 @@ internal sealed class GazeRingGraphic : MaskableGraphic
         var ring = go.AddComponent<GazeRingGraphic>();
         ring.RefreshAppearance();
         ring.raycastTarget = false;
-        return go;
+        return ring;
     }
 
-    private void LateUpdate() => RefreshAppearance();
-
-    private void RefreshAppearance()
+    internal void RefreshAppearance()
     {
         var settings = ModConfiguration.Instance.LookCue;
         var position = new Vector2(0, settings.CanvasOffsetY);

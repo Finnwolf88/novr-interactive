@@ -5,6 +5,7 @@
 #include <iostream>
 #include <limits>
 #include <new>
+#include <random>
 
 static std::size_t allocations = 0;
 void* operator new(std::size_t bytes)
@@ -56,8 +57,60 @@ void CheckProtectedPixels(const Pattern& p, const RateMapBuffer& buffer)
                 assert(buffer.Data()[std::size_t(y / TileSize) * Tiles(p.width) + x / TileSize] == 0);
         }
 }
+// Diff the scalar reference images independently of the retained spans, so
+// both a missed tile and an unnecessarily large upload fail the test.
+void CheckExactBounds(std::uint32_t width, std::uint32_t height)
+{
+    RateMapBuffer cache;
+    std::vector<std::uint8_t> previous;
+    std::mt19937 random(904);
+    auto unit = [&]() { return float(random() >> 8) / 16777216.f; };
+    Pattern p{width, height, 1, 0, .5f, .5f, .25f, .50f, 0};
+    const auto w = Tiles(width), h = Tiles(height);
+    const float edge = float((w / 2) * TileSize) / width;
+    for (unsigned i = 0; i < 192; ++i)
+    {
+        // Include exact tangencies, partial tiles, very small movements,
+        // excursions to either edge and arbitrary pairs of nested ellipses.
+        p.profile = i % 5;
+        if (i == 1) p.centerX = edge;
+        if (i == 2) p.centerX = std::nextafter(edge, 0.f);
+        if (i == 3) p.centerX = std::nextafter(edge, 1.f);
+        if (i >= 4 && i < 8) { p.centerX = float(i & 1); p.centerY = float((i >> 1) & 1); }
+        if (i >= 8 && i % 4 == 0)
+        {
+            p.centerX = unit(); p.centerY = unit();
+            p.innerRadius = .15f + unit();
+            p.outerRadius = p.innerRadius + .01f + .33f * unit();
+        }
+        if (i >= 8 && i % 4 == 1) p.centerX = std::nextafter(p.centerX, 1.f);
+        if (i >= 8 && i % 4 == 2) p.centerY = std::min(1.f, p.centerY + .001f);
+        auto expected = MakePattern(p);
+        const auto delta = cache.Prepare(p);
+        assert(delta.width == w && delta.height == h && cache.Size() == expected.size());
+        assert(std::memcmp(cache.Data(), expected.data(), cache.Size()) == 0);
+        std::uint32_t left = w, right = 0, top = h, bottom = 0;
+        for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < w; ++x)
+                if (previous.empty() || previous[y * w + x] != expected[y * w + x])
+                {
+                    left = std::min(left, x); right = std::max(right, x + 1);
+                    top = std::min(top, y); bottom = std::max(bottom, y + 1);
+                }
+        assert(delta.kind == (previous.empty() ? RateMapUpdate::Recreate
+            : right ? RateMapUpdate::Upload : RateMapUpdate::Unchanged));
+        assert(delta.left == left && delta.right == right && delta.top == top && delta.bottom == bottom);
+        previous.swap(expected);
+    }
+}
 int main()
 {
+    CheckExactBounds(64, 65);
+    CheckExactBounds(257, 191);
+    CheckExactBounds(2017, 1903);
+    CheckExactBounds(2504, 2504);
+    CheckExactBounds(64, 16384);
+    CheckExactBounds(16384, 64);
     Pattern p{2017, 1903, 4, 0, .46f, .52f, .70f, .95f, 0};
     UploadAdapter left, right;
     assert(left.Apply(p).kind == RateMapUpdate::Recreate);

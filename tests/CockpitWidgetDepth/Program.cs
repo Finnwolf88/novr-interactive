@@ -38,7 +38,7 @@ Call(owner, "LateUpdate");
 foreach (var graphic in graphics)
 {
     var modifier = graphic.GetComponent<CockpitWidgetDepthMaterial>();
-    Check(modifier != null, "All nine widget types get scoped depth support");
+    Check(modifier != null, "All three widget types get scoped depth support");
     Check(modifier!.GetModifiedMaterial(graphic.material).shader == font, "Known additive text gets depth-respecting native font shader");
     Check(graphic.material.shader == additive, "Native shared material is never assigned or changed");
 }
@@ -129,7 +129,7 @@ Check(Component.HierarchyWalks > walks && added.GetComponent<CockpitWidgetDepthM
 // A component added to an existing object changes no hierarchy size, and
 // neither does one object replacing another within a frame.
 var host = new GameObject("existing native object");
-host.transform.SetParent(CockpitHudWidgets.Slots["power"]);
+host.transform.SetParent(CockpitHudWidgets.Slots["weapons"]);
 Call(owner, "LateUpdate");
 var quiet = host.AddComponent<Graphic>();
 quiet.material = new Material(additive);

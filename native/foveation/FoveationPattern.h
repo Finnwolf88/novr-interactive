@@ -25,6 +25,22 @@ inline bool IsValid(const Pattern& p)
         && p.outerRadius > p.innerRadius && p.outerRadius <= 1.5f;
 }
 inline std::uint32_t Tiles(std::uint32_t pixels) { return (pixels + TileSize - 1) / TileSize; }
+inline bool CanRunScope(bool cloud, bool enabled, bool diagnostics, bool cloudFailed)
+{
+    // Only the opaque pass participates in full-rate baseline diagnostics.
+    return cloud ? enabled && !cloudFailed : enabled || diagnostics;
+}
+inline bool PrepareScopePattern(bool cloud, Pattern& p)
+{
+    if (!IsValid(p)) return false;
+    if (cloud)
+    {
+        if (p.samples != 1) return false;
+        // Keep the caller's projected gaze and tracked/fallback radii.
+        p.profile = 1; // Balanced, 2x2 maximum even when the world uses 4x4.
+    }
+    return true;
+}
 inline bool SamePattern(const Pattern& a, const Pattern& b)
 {
     // MSAA, eye and profile do not change region indices. Profile-specific

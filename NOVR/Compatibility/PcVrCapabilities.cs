@@ -53,7 +53,9 @@ internal sealed class PcVrCapabilities : MonoBehaviour
                       "A lower refresh rate allows more time per frame.\n\n" +
                       "Mirror size does not change headset resolution.");
             _queryWarning = false;
-            if (!_reported)
+            // The Linux provider creates the eye textures on the render
+            // thread after XR starts. Wait for the actual size before logging.
+            if (!_reported && width > 0 && height > 0)
             {
                 Debug.Log($"[NOVR] PC VR performance: runtime={runtime} {OpenXRRuntime.version}; graphics={backend}; " +
                     $"eyeTexture={width}x{height}; desktopMirror={Screen.width}x{Screen.height}.");

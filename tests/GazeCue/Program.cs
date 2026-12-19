@@ -1,4 +1,3 @@
-using System.Reflection;
 using BepInEx.Configuration;
 using NOVR;
 using NOVR.MotionControls;
@@ -19,9 +18,8 @@ try
         "The game's own diamond is the default cue; size and opacity defaults are unchanged");
     Check(settings.CurrentLockPriority == GazeLockPriority.Game && !settings.FriendlyUnits.Value,
         "Gaze lock uses the game's own ranking and skips friendly units by default");
-    var go = GazeRingGraphic.Create(new GameObject("parent").transform);
-    var cue = go.GetComponent<GazeRingGraphic>();
-    void Refresh() => typeof(GazeRingGraphic).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(cue, null);
+    var cue = GazeRingGraphic.Create(new GameObject("parent").transform);
+    void Refresh() => cue.RefreshAppearance();
     var original = cue.Mesh();
     Check(cue.rectTransform.sizeDelta == new Vector2(60, 60), "Default remains 60-pixel cue");
     // Default diamond: a dark contrast rim behind the HUD-coloured stroke, each
@@ -122,7 +120,7 @@ try
     Check(cue.DirtyCount >= 3, "Changing shape invalidates the live mesh");
     settings.Reset();
     config.InstrumentBrightness.Value = 1;
-    ThemeManager.Active = null;
+    ThemeManager.Active = null!;
     Refresh();
     var reset = cue.Mesh();
     Check(reset.Vertices.SequenceEqual(original.Vertices) && reset.Triangles.SequenceEqual(original.Triangles), "Reset restores the exact default diamond mesh/colors");
@@ -192,12 +190,15 @@ try
     var secondInCone = CandidateChecks.Marker(new Vector3(0, 0, 1000));
     var earlyHud = CandidateChecks.Hud(firstInCone, secondInCone);
     Check(TargetCueCandidates.Nearby(earlyHud), "Nearby finds first eligible marker in cone");
-    Check(firstInCone.image!.canvasRenderer.InheritedAlphaCalls == 1 && secondInCone.image!.canvasRenderer.InheritedAlphaCalls == 0 &&
+    Check(firstInCone.image!.canvasRenderer.InheritedAlphaCalls == 0 && secondInCone.image!.canvasRenderer.InheritedAlphaCalls == 0 &&
         SceneSingleton<TargetListSelector>.i!.CheckExclusionsCalls == 1 && DynamicMap.GetFactionModeCalls == 1,
         "Nearby exits early on first eligible marker without checking remaining markers");
     Check(TargetCueCandidates.Pick(earlyHud) == secondInCone, "Pick still ranks all in-cone markers to pick closest alignment");
     SelectionChecks.Run(Check);
+    AcquisitionChecks.Run(Check);
+    PhysicalCueChecks.Run(Check);
     OffsetRayChecks.Run(Check);
+    MarkerProjectionChecks.Run(Check);
     Console.WriteLine($"PASS: {count} gaze-cue settings/default/geometry/candidate checks.");
 }
 finally { Directory.Delete(dir, true); }

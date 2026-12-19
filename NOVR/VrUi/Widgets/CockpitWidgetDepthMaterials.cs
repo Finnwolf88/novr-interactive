@@ -131,6 +131,7 @@ internal sealed class CockpitWidgetDepthMaterial : MonoBehaviour, IMaterialModif
     private Material? _source, _copy;
     private Shader? _target;
     private static Shader? _font;
+    internal static Shader? FontShader => _font != null ? _font : _font = Shader.Find("TextMeshPro/Mobile/Distance Field");
     internal uint Generation
     {
         get; private set;
@@ -199,7 +200,7 @@ internal sealed class CockpitWidgetDepthMaterial : MonoBehaviour, IMaterialModif
             name == "TextMeshPro/Mobile/Distance Field Additive" ||
             name == "TextMeshPro/Distance Field Additive with Glow" ||
             name == "TextMeshPro/Distance Field Overlay")
-            return _font != null ? _font : _font = Shader.Find("TextMeshPro/Mobile/Distance Field");
+            return FontShader;
         return null;
     }
 

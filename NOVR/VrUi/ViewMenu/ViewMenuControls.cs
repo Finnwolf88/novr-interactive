@@ -9,9 +9,10 @@ namespace NOVR.VrUi;
 // menus. Refresh never fires a change event or rounds a saved setting.
 internal static class ViewMenuControls
 {
-    internal static readonly Color Surface = new(.055f, .085f, .10f, 1);
-    internal static readonly Color Accent = new(.08f, .45f, .49f, 1);
-    internal static readonly Color Muted = new(.68f, .78f, .80f, 1);
+    internal static readonly Color Surface = new(.066f, .124f, .176f, 1);
+    internal static readonly Color Mint = new(.31f, .88f, .75f, 1);
+    internal static readonly Color Accent = new(.062f, .32f, .34f, 1);
+    internal static readonly Color Muted = new(.72f, .81f, .87f, 1);
     internal const float Width = 620;
     internal sealed class Scalar
     {
@@ -30,7 +31,10 @@ internal static class ViewMenuControls
         internal void Refresh()
         {
             var value = _read();
-            Slider.SetValueWithoutNotify(value);
+            // A drag can land between two snapped steps while the saved
+            // value stays unchanged. In that case the thumb still needs sync.
+            if (Slider.value != value)
+                Slider.SetValueWithoutNotify(value);
             if (_shown == value)
                 return;
             _shown = value;
@@ -41,12 +45,27 @@ internal static class ViewMenuControls
     {
         internal readonly Toggle Toggle;
         private readonly Func<bool> _read;
-        internal Check(Toggle toggle, Func<bool> read)
+        private readonly RectTransform _thumb;
+        private readonly Image _track;
+        private bool? _shown;
+        internal Check(Toggle toggle, Func<bool> read, RectTransform thumb, Image track)
         {
             Toggle = toggle;
             _read = read;
+            _thumb = thumb;
+            _track = track;
         }
-        internal void Refresh() => Toggle.SetIsOnWithoutNotify(_read());
+        internal void Refresh()
+        {
+            var on = _read();
+            if (Toggle.isOn != on)
+                Toggle.SetIsOnWithoutNotify(on);
+            if (_shown == on)
+                return;
+            _shown = on;
+            _thumb.anchoredPosition = new Vector2(on ? 11 : -11, 0);
+            _track.color = on ? new Color(.057f, .46f, .40f) : new Color(.20f, .27f, .33f);
+        }
     }
     internal static RectTransform Rect(Transform parent, string name, Vector2 point, Vector2 size, params Type[] components)
     {
@@ -81,23 +100,24 @@ internal static class ViewMenuControls
     }
     internal static void Section(Transform parent, Font font, string label, float y, float width = Width, float x = 0)
     {
-        var panel = Panel(parent, label + " section", new Vector2(x, y), new Vector2(width, 30), Accent);
-        Text(panel.transform, font, label, new Vector2(10, 0), new Vector2(width - 20, 28), 19);
+        Panel(parent, label + " marker", new Vector2(x - width * .5f + 2, y), new Vector2(4, 19), Mint);
+        Text(parent, font, label, new Vector2(x + 8, y), new Vector2(width - 16, 28), 19).color = Mint;
     }
     internal static Check Checkbox(Transform parent, Font font, string label, Vector2 point, float width, Func<bool> read, Action<bool> write)
     {
         var root = Rect(parent, label, point, new Vector2(width, 42), typeof(CanvasRenderer), typeof(Image), typeof(Toggle));
         root.GetComponent<Image>().color = Surface;
         root.GetComponent<Image>().raycastTarget = true;
-        var box = Panel(root, "Checkbox", new Vector2(-width * .5f + 22, 0), new Vector2(25, 25), new Color(.28f, .37f, .40f), false);
-        var mark = Panel(box.transform, "Checked", Vector2.zero, new Vector2(15, 15), new Color(.63f, .98f, .93f), false);
-        Text(root, font, label, new Vector2(20, 0), new Vector2(width - 66, 36), 19);
+        var track = Panel(root, "Switch", new Vector2(width * .5f - 35, 0), new Vector2(46, 24), Accent);
+        var thumb = Panel(track.transform, "Thumb", Vector2.zero, new Vector2(18, 18), Color.white);
+        Text(root, font, label, new Vector2(-26, 0), new Vector2(width - 74, 40), 18);
         var toggle = root.GetComponent<Toggle>();
-        toggle.targetGraphic = box;
-        toggle.graphic = mark;
+        toggle.targetGraphic = thumb;
+        Native.NativeButtonFeedback.Highlight(toggle);
+        // Move the thumb for both states. No checkmark graphic gets faded out.
         toggle.navigation = new Navigation { mode = Navigation.Mode.None };
         toggle.toggleTransition = Toggle.ToggleTransition.None;
-        var control = new Check(toggle, read);
+        var control = new Check(toggle, read, thumb.rectTransform, track);
         control.Refresh();
         toggle.onValueChanged.AddListener(value => { if (toggle.interactable) { write(value); control.Refresh(); } });
         return control;
@@ -117,7 +137,8 @@ internal static class ViewMenuControls
         Text(root, font, label, new Vector2(-85, 17), new Vector2(430, 25), 19);
         var valueText = Text(root, font, "", new Vector2(220, 17), new Vector2(160, 25), 19, TextAnchor.MiddleRight);
         var track = Panel(root, "Track", new Vector2(0, -14), new Vector2(Width - 42, 8), new Color(.19f, .27f, .30f));
-        var fill = Panel(track.transform, "Fill", Vector2.zero, Vector2.zero, Accent);
+        valueText.color = Mint;
+        var fill = Panel(track.transform, "Fill", Vector2.zero, Vector2.zero, Mint);
         var fillRect = (RectTransform)fill.transform;
         fillRect.anchorMin = Vector2.zero;
         fillRect.anchorMax = Vector2.one;
@@ -131,6 +152,7 @@ internal static class ViewMenuControls
         slider.handleRect = (RectTransform)handle.transform;
         slider.fillRect = fillRect;
         slider.targetGraphic = handle;
+        Native.NativeButtonFeedback.Highlight(slider);
         slider.navigation = new Navigation { mode = Navigation.Mode.None };
         var control = new Scalar(slider, valueText, read, format);
         control.Refresh();

@@ -9,6 +9,7 @@ namespace NOVR.VrUi;
 [DefaultExecutionOrder(50)]
 public class NOUIManager : NOVRBehaviour
 {
+    private readonly LegacyHudSession _legacyHud = new();
     private Camera? _cockpitHudCamera;
     private Camera? _startupCamera;
     private GameObject? _smoothedForwardReference;
@@ -59,7 +60,6 @@ public class NOUIManager : NOVRBehaviour
             pose.name = "NOVR Startup Presentation";
             _startupCamera = pose.gameObject.AddComponent<Camera>();
             _startupCamera.enabled = false;
-            _startupCamera.stereoTargetEye = StereoTargetEyeMask.Both;
             _startupCamera.clearFlags = CameraClearFlags.SolidColor;
             _startupCamera.backgroundColor = new Color(.018f, .025f, .035f, 1f);
             _startupCamera.depth = 1000;
@@ -98,8 +98,15 @@ public class NOUIManager : NOVRBehaviour
         APIBus.OnMainCameraChanged += OnMainCameraChanged;
     }
 
+    protected override void OnDisable()
+    {
+        _legacyHud.Release();
+        base.OnDisable();
+    }
+
     private void OnDestroy()
     {
+        _legacyHud.Release();
         APIBus.OnMainCameraChanged -= OnMainCameraChanged;
         RemoveUiCameraFromStack(APIBus.MainCamera);
         // Remove our wrappers even if Unity has already destroyed their native
@@ -114,6 +121,8 @@ public class NOUIManager : NOVRBehaviour
 
     private void Start()
     {
+        if (I != null && I != this)
+            I._legacyHud.Release();
         I = this;
         Create<UIBehaviorPatcher>(transform);
         UIBehaviorPatcher.DoPatching();
@@ -135,10 +144,17 @@ public class NOUIManager : NOVRBehaviour
 
     private void Update()
     {
+        if (I == this)
+            _legacyHud.Update();
         ConfigureUiCameras();
     }
 
-    private void LateUpdate() => UpdateSmoothedPosition();
+    private void LateUpdate()
+    {
+        if (I == this)
+            _legacyHud.LateUpdate();
+        UpdateSmoothedPosition();
+    }
 
     private void UpdateSmoothedPosition()
     {
@@ -162,7 +178,6 @@ public class NOUIManager : NOVRBehaviour
         VrCameraManager.IgnoredCameras.Add(camera);
 
 
-        camera.stereoTargetEye = StereoTargetEyeMask.Both;
         camera.targetTexture = null;
         camera.clearFlags = CameraClearFlags.Depth;
         camera.backgroundColor = Color.clear;
@@ -182,6 +197,12 @@ public class NOUIManager : NOVRBehaviour
     // interface graphics, which sample neither and cast or receive no shadow.
     private static void ConfigureUiOnly(UniversalAdditionalCameraData data)
     {
+        // Both 0.35 quality pipelines filter layers 19–31 out of the main
+        // renderer, even with the correct camera mask. CockpitRenderer (2)
+        // accepts NOVR's layer 30. Keep the native scene renderer unchanged.
+        const int cockpitRenderer = 2;
+        data.SetRenderer(cockpitRenderer);
+        data.allowXRRendering = true;
         data.requiresDepthOption = CameraOverrideOption.Off;
         data.requiresColorOption = CameraOverrideOption.Off;
         data.renderShadows = false;

@@ -1,20 +1,21 @@
 using System;
 using System.Collections.Generic;
+using NOVR.MotionControls;
 
 namespace NOVR.VrUi;
 
 internal enum ViewMenuDestination
 {
-    FlightActions, FlightControls, Bindings, EditLayout, Seat, Profiles, Recenter,
-    LookCue, Hud, Widgets, Hands, Feedback, Performance, MenuOptions
+    Quick, FlightActions, FlightControls, Throttle, Bindings, Guide,
+    Widgets, Seat, Profiles, Layout, Hud, Symbols, LookCue, Targeting,
+    Hands, Image, Graphics, Performance, Feedback
 }
 
-// The displayed home screen consumes this layout directly. Common controls are
-// destinations, never another generic settings hub. The two commands retain
-// their existing layout-preview and recenter behavior.
+// The rail stays visible throughout flight. A tab changes the active page in
+// place. Only detailed editors and confirmation prompts add another Back step.
 internal static class WristMenuNavigation
 {
-    internal const float PanelWidth = 660, PanelHeight = 660;
+    internal const float PanelWidth = 884, PanelHeight = 724, ContentX = 106;
     internal readonly struct ButtonRect
     {
         internal readonly float X, Y, Width, Height;
@@ -26,57 +27,60 @@ internal static class WristMenuNavigation
             Height = height;
         }
     }
+
     internal static ButtonRect ButtonBounds(int column, int row, int columns = 2)
     {
         var width = columns == 3 ? 196f : 300f;
         return new ButtonRect((column - (columns - 1) * .5f) * (width + 16), 177 - row * 57, width, 49);
     }
-    internal readonly struct Item
+    internal static ButtonRect Rail(int index) => new(-331, 254 - index * 70, 186, 56);
+    internal static ButtonRect Tab(int index, int count)
     {
-        internal readonly string Label;
-        internal readonly ViewMenuDestination Destination;
-        internal readonly int Column, Row;
-        internal Item(string label, ViewMenuDestination destination, int column, int row)
+        var width = (620 - (count - 1) * 12f) / count;
+        return new ButtonRect(ContentX + (index - (count - 1) * .5f) * (width + 12), 264, width, 46);
+    }
+    internal static readonly ButtonRect Recenter = new(-135, 173, 350, 90);
+    internal static readonly ButtonRect EditLayout = new(182, 173, 256, 90);
+    internal static readonly ButtonRect[] Footer =
+    {
+        new(-331, -311, 186, 54), new(-113, -311, 180, 49),
+        new(88, -311, 198, 49), new(314, -311, 204, 60)
+    };
+
+    internal sealed class Section
+    {
+        internal readonly string Title;
+        internal readonly (string label, ViewMenuDestination target)[] Tabs;
+        internal Section(string title, params (string, ViewMenuDestination)[] tabs)
         {
-            Label = label;
-            Destination = destination;
-            Column = column;
-            Row = row;
+            Title = title;
+            Tabs = tabs;
         }
-        internal bool OpensPage => Destination != ViewMenuDestination.EditLayout && Destination != ViewMenuDestination.Recenter;
     }
 
-    internal static readonly IReadOnlyList<Item> Home = Array.AsReadOnly(new[]
+    internal static readonly IReadOnlyList<Section> Sections = Array.AsReadOnly(new[]
     {
-        new Item("Flight controls", ViewMenuDestination.FlightControls, 0, 0),
-        new Item("Controller bindings", ViewMenuDestination.Bindings, 0, 1),
-        new Item("Flight actions", ViewMenuDestination.FlightActions, 0, 2),
-        new Item("Edit layout", ViewMenuDestination.EditLayout, 0, 3),
-        new Item("Seat & handles", ViewMenuDestination.Seat, 0, 4),
-        new Item("Aircraft profiles", ViewMenuDestination.Profiles, 0, 5),
-        new Item("Recenter now", ViewMenuDestination.Recenter, 0, 7),
-        new Item("Look direction cue", ViewMenuDestination.LookCue, 1, 0),
-        new Item("HUD & markers", ViewMenuDestination.Hud, 1, 1),
-        new Item("Widget appearance", ViewMenuDestination.Widgets, 1, 2),
-        new Item("Hands & arms", ViewMenuDestination.Hands, 1, 3),
-        new Item("Sound & haptics", ViewMenuDestination.Feedback, 1, 4),
-        new Item("VR performance", ViewMenuDestination.Performance, 1, 5),
-        new Item("Menu options", ViewMenuDestination.MenuOptions, 1, 6)
+        new Section("Quick view", ("Quick view", ViewMenuDestination.Quick)),
+        new Section("Aircraft", ("Flight actions", ViewMenuDestination.FlightActions)),
+        new Section("Controls", ("Stick", ViewMenuDestination.FlightControls), ("Throttle", ViewMenuDestination.Throttle),
+            ("Bindings", ViewMenuDestination.Bindings), ("Guide", ViewMenuDestination.Guide)),
+        new Section("Cockpit", ("Panels", ViewMenuDestination.Widgets), ("Seat", ViewMenuDestination.Seat),
+            ("Profiles", ViewMenuDestination.Profiles), ("Layout", ViewMenuDestination.Layout)),
+        new Section("HUD & aim", ("HUD", ViewMenuDestination.Hud), ("Symbols", ViewMenuDestination.Symbols),
+            ("Look cue", ViewMenuDestination.LookCue), ("Targeting", ViewMenuDestination.Targeting)),
+        new Section("Hands", ("Hands & arms", ViewMenuDestination.Hands)),
+        new Section("Display", ("Image quality", ViewMenuDestination.Image), ("Game graphics", ViewMenuDestination.Graphics),
+            ("Performance", ViewMenuDestination.Performance)),
+        new Section("Feedback", ("Sound & haptics", ViewMenuDestination.Feedback))
     });
-    internal static ButtonRect HomeBounds(Item item)
-    {
-        var y = item.Column == 0 ? item.Row < 3 ? 172 - item.Row * 47 : item.Row < 6 ? -17 - (item.Row - 3) * 47 : -208
-            : item.Row < 4 ? 172 - item.Row * 47 : -64 - (item.Row - 4) * 47;
-        return new ButtonRect(item.Column == 0 ? -160 : 160, y, 300, 42);
-    }
 
-    internal static void BuildHome(Action<Item, Action> addButton, IReadOnlyDictionary<ViewMenuDestination, Action> actions)
+    internal static bool RequiresCockpit(ViewMenuDestination target) =>
+        target is ViewMenuDestination.FlightActions or ViewMenuDestination.Widgets or ViewMenuDestination.Layout
+            or ViewMenuDestination.Seat or ViewMenuDestination.Profiles;
+
+    internal static void Switch<T>(MenuHistory<T> history, T page) where T : class
     {
-        foreach (var item in Home)
-        {
-            if (!actions.TryGetValue(item.Destination, out var action))
-                throw new ArgumentException("Missing View menu destination: " + item.Destination, nameof(actions));
-            addButton(item, action);
-        }
+        history.Home();
+        history.Push(page);
     }
 }

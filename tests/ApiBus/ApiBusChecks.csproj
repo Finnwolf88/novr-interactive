@@ -5,6 +5,8 @@
     <Compile Include="../../NOVR/NOVRHeadsetData.cs" Link="NOVRHeadsetData.cs" />
     <Compile Include="../../NOVR/NOVRPoseDriver.cs" Link="NOVRPoseDriver.cs" />
     <Compile Include="../../NOVR/APIBus.cs" Link="APIBus.cs" />
+    <Compile Include="../../NOVR/VrUi/Hud/PhysicalHudStereo.cs" Link="PhysicalHudStereo.cs" />
+    <Compile Include="../../NOVR/VrUi/Hud/LegacyHudSession.cs" Link="LegacyHudSession.cs" />
     <Compile Include="../../NOVR/VrUi/NOUIManager.cs" Link="NOUIManager.cs" />
     <Compile Include="../../NOVR/VrCamera/StereoCamera.cs" Link="StereoCamera.cs" />
     <Compile Include="../../NOVR/VrCamera/VrCamera.cs" Link="VrCamera.cs" />

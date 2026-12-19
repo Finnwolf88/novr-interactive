@@ -19,6 +19,7 @@ internal sealed class CockpitProfiles : MonoBehaviour
     {
         public ConfigEntry<Vector3> Seat = null!, Stick = null!, Throttle = null!;
         public Vector3 DefaultStick, DefaultThrottle;
+        public Vector3 LastSeat, LastStick, LastThrottle;
     }
     private sealed class AircraftSlots
     {
@@ -130,11 +131,30 @@ internal sealed class CockpitProfiles : MonoBehaviour
         if (!ValidSlot(slot))
             _slots.Active.Value = slot = 1;
         var selected = _slots.Slots[slot - 1];
+        // A live configuration reload may replace just one coordinate with
+        // invalid data. Restore the last valid placement in this slot only.
+        var seat = selected.Seat.Value;
+        var stick = selected.Stick.Value;
+        var throttle = selected.Throttle.Value;
+        var safeSeat = TrackedControllers.Finite(seat) ? BoundSeat(seat) : selected.LastSeat;
+        if (!safeSeat.Equals(seat)) selected.Seat.Value = safeSeat;
+        if (!TrackedControllers.Finite(stick)) selected.Stick.Value = selected.LastStick;
+        if (!TrackedControllers.Finite(throttle)) selected.Throttle.Value = selected.LastThrottle;
+        var changed = selected.LastSeat != safeSeat || selected.LastStick != selected.Stick.Value ||
+            selected.LastThrottle != selected.Throttle.Value;
+        Remember(selected);
         if (_current == selected)
-            return false;
+            return changed;
         _current = selected;
         _seatPreview = null;
         return true;
+    }
+
+    private static void Remember(Profile profile)
+    {
+        profile.LastSeat = profile.Seat.Value;
+        profile.LastStick = profile.Stick.Value;
+        profile.LastThrottle = profile.Throttle.Value;
     }
 
     private static Profile BindProfile(string section, string identity, bool collective)
@@ -160,6 +180,7 @@ internal sealed class CockpitProfiles : MonoBehaviour
             profile.Stick.Value = stick;
         if (!TrackedControllers.Finite(profile.Throttle.Value))
             profile.Throttle.Value = throttle;
+        Remember(profile);
         return profile;
     }
 
@@ -167,14 +188,19 @@ internal sealed class CockpitProfiles : MonoBehaviour
     {
         var section = Section(identity);
         var config = ModConfiguration.Instance.Config;
+        // Bind creates missing keys. Check before binding so a copied current
+        // layout with missing migration markers always wins over stale 0.4
+        // per-hand sections. A genuine old per-hand import is converted below.
+        var hasCurrent = HasConfigKey(config, section, "Seat Offset") ||
+            HasConfigKey(config, section, "Stick Position") || HasConfigKey(config, section, "Throttle Position");
         var profile = BindProfile(section, identity, collective);
-        var anchored = config.Bind(section, "Cockpit Anchored Handles Applied", false,
+        var anchored = config.Bind(section, "Cockpit Anchored Handles Applied", hasCurrent,
             "One-time conversion of old seat-relative handles to fixed cockpit coordinates.");
         var lowered = collective ? config.Bind(section, "Lower Collective Default Applied", false,
             "One-time lowering of untouched helicopter collective defaults.") : null;
         var sharedHandedness = config.Bind(section, "Shared Handedness Layout Applied", false,
             "One layout per slot is mirrored when handedness changes. This migration does not share layouts between aircraft.");
-        if (!sharedHandedness.Value)
+        if (!sharedHandedness.Value && !hasCurrent)
         {
             var legacy = Section(identity + (leftHanded ? ":left" : ":right"));
             if (HasConfigKey(config, legacy, "Seat Offset"))
@@ -190,7 +216,7 @@ internal sealed class CockpitProfiles : MonoBehaviour
         }
         if (lowered != null && !lowered.Value)
         {
-            if (profile.Stick.Value == profile.DefaultStick && profile.Throttle.Value == (Vector3)ModConfiguration.Instance.MotionControls.ThrottlePosition.DefaultValue)
+            if (!hasCurrent && profile.Stick.Value == profile.DefaultStick && profile.Throttle.Value == (Vector3)ModConfiguration.Instance.MotionControls.ThrottlePosition.DefaultValue)
                 profile.Throttle.Value = profile.DefaultThrottle;
             lowered.Value = true;
         }
@@ -209,6 +235,7 @@ internal sealed class CockpitProfiles : MonoBehaviour
             anchored.Value = true;
         }
         sharedHandedness.Value = true;
+        Remember(profile);
         return profile;
     }
 
@@ -220,7 +247,7 @@ internal sealed class CockpitProfiles : MonoBehaviour
         if (_slots == null || _current == null)
             return false;
         _slots.Active.Value = slot;
-        _current = _slots.Slots[slot - 1];
+        RefreshSelectedSlot();
         _seatPreview = null;
         MotionFlightController.Instance?.ResetGrips();
         ModConfiguration.Instance.Config.Save();
@@ -240,6 +267,7 @@ internal sealed class CockpitProfiles : MonoBehaviour
         target.Seat.Value = BoundSeat(seat);
         target.Stick.Value = stick;
         target.Throttle.Value = throttle;
+        Remember(target);
         ModConfiguration.Instance.Config.Save();
         return true;
     }
@@ -265,13 +293,14 @@ internal sealed class CockpitProfiles : MonoBehaviour
     }
     internal void MoveSeat(Vector3 delta)
     {
+        if (!TrackedControllers.Finite(delta)) return;
         Refresh();
         if (_current == null)
             return;
         if (_seatPreview.HasValue)
             _seatPreview = BoundSeat(_seatPreview.Value + delta);
         else
-            _current.Seat.Value = BoundSeat(_current.Seat.Value + delta);
+            _current.LastSeat = _current.Seat.Value = BoundSeat(_current.Seat.Value + delta);
         MotionFlightController.Instance?.ResetGrips();
     }
     internal void ResetProfile()
@@ -283,6 +312,7 @@ internal sealed class CockpitProfiles : MonoBehaviour
         _current.Seat.Value = Vector3.zero;
         _current.Stick.Value = _current.DefaultStick;
         _current.Throttle.Value = _current.DefaultThrottle;
+        Remember(_current);
         MotionFlightController.Instance?.ResetGrips();
         ModConfiguration.Instance.Config.Save();
     }

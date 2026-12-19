@@ -1,6 +1,7 @@
 using NOVR;
 using NOVR.MotionControls;
 using NOVR.VrUi;
+using NOVR.VrUi.Native;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -128,39 +129,160 @@ foreach (var loss in new[] { "hidden", "disabled", "noninteractable", "destroyed
         s.Frame(0);
         Check(s.Pointer.Ray.origin.x > 0, "Hover, distance and noisy axes never transfer ownership");
     }
-    s.Left.Primary = true;
+    s.Left.Trigger = 1;
     s.Frame(0);
-    Check(s.Pointer.Ray.origin.x < 0 && s.Slider.Downs == 0, "Other-hand face button chooses pointer without producing a UI click");
-    s.Right.Secondary = true;
+    Check(s.Pointer.Ray.origin.x < 0 && !s.Pointer.Held && s.Slider.Downs == 0, "Transfer pull only switches the laser");
     s.Frame(0);
-    Check(s.Pointer.Ray.origin.x > 0, "Fresh other-hand button switches back");
-    for (var i = 0; i < 10; i++)
-    {
-        s.Frame(0);
-        Check(s.Pointer.Ray.origin.x > 0, "A held face button cannot switch ownership repeatedly");
-    }
-    s.Left.Primary = false;
+    s.Left.Trigger = 0;
     s.Frame(0);
-    s.Left.Primary = true;
-    s.Frame(0);
-    Check(s.Pointer.Ray.origin.x < 0, "Release and press explicitly changes ownership again");
+    Check(s.Pointer.Ray.origin.x < 0 && s.Slider.Downs == 0 && s.Slider.Ups == 0, "Takeover release is not a UI release");
     s.Pointer.Cancel();
     s.Frame(0);
     Check(s.Pointer.Ray.origin.x < 0, "Menu/focus cancellation retains the last deliberately selected hand");
 }
 
-// Every sampled physical button participates, including Frame's extra face
-// buttons; contact-only sensors and thumbstick motion are intentionally absent.
-foreach (var button in new[] { "Primary", "Secondary", "Menu", "Shoulder", "Top", "Outside", "StickClick", "Grip", "Trigger" })
+// A trigger is the sole handoff control in both menu and map contexts.
+foreach (var mapOpen in new[] { false, true })
+foreach (var button in new[] { "Primary", "Secondary", "Menu", "Shoulder", "Top", "Outside", "StickClick", "Grip" })
 {
     var s = new Scene();
     s.EnableLeft();
+    DynamicMap.mapMaximized = mapOpen;
     s.Frame(0);
     object boxed = s.Left;
-    typeof(ControllerSample).GetField(button)!.SetValue(boxed, button is "Grip" or "Trigger" ? (object)1f : true);
+    typeof(ControllerSample).GetField(button)!.SetValue(boxed, button == "Grip" ? (object)1f : true);
     s.Left = (ControllerSample)boxed;
     s.Frame(0);
-    Check(s.Pointer.Ray.origin.x < 0, $"Fresh {button} selects the other hand");
+    Check(s.Pointer.Ray.origin.x > 0 && !s.Pointer.InputPressed, $"{button} never changes the laser or reclaims mouse ownership");
+}
+
+foreach (var order in new[] { "primary", "grip", "append" })
+{
+    var s = new Scene();
+    s.EnableLeft();
+    DynamicMap.mapMaximized = true;
+    s.Frame(0);
+    s.Right.Primary = order == "primary";
+    s.Right.Grip = order == "grip" ? 1 : 0;
+    s.Left.Grip = order == "append" ? 1 : 0;
+    s.Left.Trigger = 1;
+    s.Frame(0);
+    Check(!s.Pointer.LeftHand && s.Pointer.Capturing, $"A simultaneous {order} and takeover trigger retains the laser");
+    s.Right.Primary = false;
+    s.Right.Grip = s.Left.Grip = 0;
+    s.Frame(0);
+    s.Frame(0);
+    Check(!s.Pointer.LeftHand && s.Slider.Downs == 0, $"A blocked {order} takeover stays consumed");
+    s.Left.Trigger = 0;
+    s.Frame(0);
+    s.Left.Trigger = 1;
+    s.Frame(0);
+    Check(s.Pointer.LeftHand && s.Slider.Downs == 0, $"Fresh trigger transfers the laser after {order}");
+}
+
+{
+    var s = new Scene();
+    s.EnableLeft();
+    DynamicMap.mapMaximized = true;
+    ModConfiguration.Instance.ControllerBindings.AllowPrimaryOrder = false;
+    s.Frame(0);
+    s.Right.Primary = true;
+    s.Left.Trigger = 1;
+    s.Frame(0);
+    Check(s.Pointer.LeftHand && !s.Pointer.Held, "Compact primary is never mistaken for an order");
+}
+
+// The game's TGT rows and Clear control are ordinary UGUI buttons in a
+// separate MFDScreen, at nearly the same depth as the map.
+foreach (var left in new[] { true, false })
+foreach (var terrainFirst in new[] { true, false })
+{
+    var s = new Scene();
+    s.EnableLeft();
+    s.Slider.Destroyed = true;
+    var panel = s.Slider.gameObject;
+    panel.AddComponent<MFDScreen>();
+    var map = s.Background.gameObject.AddComponent<DynamicMap>();
+    map.mapBackground = s.Background;
+    map.mapImage = s.Background.gameObject;
+    SceneSingleton<DynamicMap>.i = map;
+    DynamicMap.mapMaximized = true;
+    s.Background.transform.position = new(0, 0, .98f);
+    var images = GraphicRegistry.All.Single().Value;
+    s.Frame(0);
+    Check(!s.Pointer.OverMap, "A raycastable MFD panel gap shields the map without a Selectable");
+    var rows = new List<TestToggle>();
+    for (var i = 0; i < 4; i++)
+    {
+        var go = new GameObject(i == 3 ? "Clear Targets" : $"Target {i}");
+        go.transform.SetParent(panel.transform, false);
+        go.transform.position = new(0, .3f - i * .2f, 1);
+        ((RectTransform)go.transform).rect = new(-.3f, -.08f, .6f, .16f);
+        rows.Add(go.AddComponent<TestToggle>());
+        var image = go.AddComponent<Image>();
+        image.depth = 4;
+        images.Add(image);
+    }
+    if (terrainFirst)
+        images.Reverse();
+    void Pull(float amount)
+    {
+        s.Left.Trigger = left ? amount : 0;
+        s.Frame(left ? 0 : amount);
+    }
+    if (left)
+    {
+        s.Aim(true, rows[1].transform.position);
+        Pull(1);
+        Pull(0);
+        Check(rows.All(row => row.Clicks == 0), "First left pull takes the pointer without deleting the hovered target");
+    }
+    foreach (var row in rows)
+    {
+        s.Aim(left, row.transform.position);
+        Pull(1);
+        Check(s.Pointer.OverSelectable && !s.Pointer.OverMap, "Target-list button wins over terrain");
+        Pull(0);
+        Check(row.Clicks == 1, "Target rows and Clear receive exactly one deliberate click");
+    }
+    Check(rows.Sum(row => row.Clicks) == 4, "No row received a neighbouring click");
+}
+
+foreach (var backgroundFirst in new[] { true, false })
+{
+    var s = new Scene();
+    var map = s.Background.gameObject.AddComponent<DynamicMap>();
+    map.mapBackground = s.Background;
+    map.mapImage = s.Background.gameObject;
+    SceneSingleton<DynamicMap>.i = map;
+    DynamicMap.mapMaximized = true;
+    s.Background.transform.position = new(0, 0, .98f);
+    if (backgroundFirst)
+        GraphicRegistry.All.Single().Value.Reverse();
+    s.Frame(0);
+    s.Frame(1);
+    Check(s.Slider.Downs == 1 && !s.Pointer.OverMap && s.Pointer.OverSelectable,
+        "Native UI above a map wins even when terrain is slightly closer to the ray");
+    s.Slider.interactable = false;
+    s.Frame(1);
+    Check(!s.Pointer.OverMap && s.Pointer.OverSelectable, "Disabled controls still block map gestures");
+    s.Slider.gameObject.activeSelf = false;
+    s.Frame(0);
+    Check(s.Pointer.OverMap && !s.Pointer.OverSelectable, "Exposed map background becomes interactive again");
+}
+
+{
+    var s = new Scene();
+    s.Frame(0);
+    s.Frame(1);
+    DynamicMap.mapMaximized = true;
+    s.Frame(1);
+    Check(!s.Pointer.Held && s.Slider.Ends == 1 && s.Slider.Downs == 1, "Entering the map cancels a captured UI gesture");
+    s.Frame(0);
+    s.Frame(1);
+    DynamicMap.mapMaximized = false;
+    s.Frame(1);
+    Check(!s.Pointer.Held && s.Slider.Ends == 2 && s.Slider.Downs == 2, "Closing the map cannot carry the held trigger to a menu");
 }
 
 {
@@ -182,7 +304,12 @@ foreach (var button in new[] { "Primary", "Secondary", "Menu", "Shoulder", "Top"
     s.Frame(0);
     s.Left.Trigger = 1;
     s.Frame(0);
-    Check(s.Pointer.Ray.origin.x < 0 && s.Slider.Downs == 2, "A fresh trigger both selects the other hand and presses once");
+    Check(s.Pointer.Ray.origin.x < 0 && s.Slider.Downs == 1, "A fresh trigger takes the pointer without clicking");
+    s.Left.Trigger = 0;
+    s.Frame(0);
+    s.Left.Trigger = 1;
+    s.Frame(0);
+    Check(s.Slider.Downs == 2, "The second pull selects once");
 }
 
 {
@@ -195,7 +322,7 @@ foreach (var button in new[] { "Primary", "Secondary", "Menu", "Shoulder", "Top"
     Check(s.Slider.Ends == 1 && !s.Pointer.Held, "Tracking loss cancels the gesture without clicking");
     for (var i = 0; i < 5; i++)
         Check(!s.Frame(1), "Available idle hand never takes over on its own");
-    s.Left.Primary = true;
+    s.Left.Trigger = 1;
     Check(s.Frame(1) && s.Pointer.Ray.origin.x < 0, "Deliberate other-hand input works while owner tracking is lost");
     s.Right.Valid = true;
     s.Frame(1);
@@ -203,7 +330,7 @@ foreach (var button in new[] { "Primary", "Secondary", "Menu", "Shoulder", "Top"
     s.Right.Trigger = 0;
     s.Frame(0);
     s.Frame(1);
-    Check(s.Pointer.Ray.origin.x > 0 && s.Pointer.Pressed, "Returned hand can take over after release and fresh press");
+    Check(s.Pointer.Ray.origin.x > 0 && !s.Pointer.Pressed, "Returned hand can take over after release and fresh press without clicking");
 }
 
 foreach (var wheel in new[] { false, true })
@@ -215,15 +342,15 @@ foreach (var wheel in new[] { false, true })
         NativeHandOptionWheel.Left = true;
     else
         HelmetNightVision.Left = true;
-    s.Left.Primary = true;
+    s.Left.Trigger = 1;
     s.Frame(0);
     Check(s.Pointer.Ray.origin.x > 0, "A hand reserved by another interaction cannot steal the pointer");
     NativeHandOptionWheel.Left = HelmetNightVision.Left = false;
     s.Frame(0);
     Check(s.Pointer.Ray.origin.x > 0, "Returning a reserved hand with a held button is not a fresh input");
-    s.Left.Primary = false;
+    s.Left.Trigger = 0;
     s.Frame(0);
-    s.Left.Primary = true;
+    s.Left.Trigger = 1;
     s.Frame(0);
     Check(s.Pointer.Ray.origin.x < 0, "A released reserved hand can deliberately acquire the pointer");
 }
@@ -259,7 +386,109 @@ foreach (var wheel in new[] { false, true })
         "Promoted nested overrideSorting sub-canvas under WorldSpace VrUi root canvas is raycastable and sorts in front");
 }
 
+{
+    var s = new Scene();
+    InteractionHaptics.Events.Clear();
+    s.Right.Device = 17;
+    s.Slider.interactable = false;
+    s.Frame(0);
+    s.Frame(1);
+    Check(!s.Pointer.OverInteractive && s.Slider.Downs == 0 && s.Slider.Drags == 0 &&
+        InteractionHaptics.Events.Count == 0, "Disabled controls cannot capture a trigger or confirm a click");
+    s.Slider.interactable = true;
+    s.Frame(1);
+    s.Frame(0);
+    Check(s.Slider.Downs == 0 && InteractionHaptics.Events.Count == 0, "Enabling under a held trigger stays quiet");
+    s.Frame(1);
+    s.Frame(1);
+    s.Frame(0);
+    Check(s.Slider.Downs == 1 && InteractionHaptics.Events.Single() == (17, InteractionCue.Click),
+        "An enabled slider emits exactly one click on the active controller");
+    s.EnableLeft();
+    s.Left.Device = 41;
+    s.Frame(0);
+    s.Left.Trigger = 1;
+    s.Frame(0);
+    Check(InteractionHaptics.Events.Count == 1, "Transfer pull emits no click haptic");
+    s.Left.Trigger = 0;
+    s.Frame(0);
+    s.Left.Trigger = 1;
+    s.Frame(0);
+    Check(InteractionHaptics.Events.Count == 2 && InteractionHaptics.Events.Last() == (41, InteractionCue.Click),
+        "Fresh click stays on the selecting controller");
+}
+
+{
+    var s = new Scene();
+    s.Slider.Destroyed = true;
+    InteractionHaptics.Events.Clear();
+    var root = s.Slider.gameObject;
+    var button = root.AddComponent<Button>();
+    var preview = root.AddComponent<FeedbackPreviewButton>();
+    button.targetGraphic = root.GetComponent<Image>();
+    NativeButtonFeedback.Configure(button, Color.white);
+    var outline = root.GetComponent<Outline>();
+    var observer = root.AddComponent<HoverObserver>();
+    var child = new GameObject("button label");
+    child.transform.SetParent(root.transform, false);
+    child.transform.position = root.transform.position;
+    var label = child.AddComponent<Image>();
+    label.depth = 2;
+    GraphicRegistry.All.Single().Value.Add(label);
+    var originalScale = root.transform.localScale;
+    s.Frame(0);
+    var hoverAlpha = outline.effectColor.a;
+    Check(outline.enabled && observer.Enters == 1 && InteractionHaptics.Events.Count == 0,
+        "Pointer hover highlights a button silently");
+    s.Frame(1);
+    var pressedAlpha = outline.effectColor.a;
+    Check(pressedAlpha > hoverAlpha && preview.Arms == 1 && InteractionHaptics.Events.Count == 0,
+        "The pressed outline is distinct and the sample button skips the generic click");
+    label.raycastTarget = false;
+    s.Frame(1);
+    Check(outline.effectColor.a == pressedAlpha && observer.Enters == 1 && observer.Exits == 0,
+        "Crossing child graphics preserves the parent hover and press");
+    s.Frame(0);
+    Check(button.Clicks == 1 && outline.effectColor.a == hoverAlpha && root.transform.localScale == originalScale,
+        "Release activates the same button without moving the raycast bounds");
+    s.Frame(1);
+    s.Right.Valid = false;
+    s.Frame(1);
+    Check(!outline.enabled && observer.Exits == 1 && button.Clicks == 1, "Tracking loss clears press and hover without clicking");
+}
+
+{
+    var s = new Scene();
+    s.Slider.Destroyed = true;
+    var toggle = s.Slider.gameObject.AddComponent<TestToggle>();
+    s.Frame(0);
+    s.Frame(1);
+    s.Right.UnavailableButtons = 1 << (int)ControllerButton.Trigger;
+    s.Frame(0);
+    s.Right.UnavailableButtons = 0;
+    s.Frame(1);
+    s.Frame(0);
+    Check(toggle.Clicks == 0, "A lost trigger path cancels a pending press and cannot click on reconnect");
+    s.Frame(1);
+    s.Frame(0);
+    Check(toggle.Clicks == 1, "A restored trigger works after neutral");
+}
+{
+    var s = new Scene();
+    NativeButtonFeedback.Highlight(s.Slider);
+    var outline = s.Slider.GetComponent<Outline>();
+    s.Frame(0);
+    Check(outline.enabled && s.Pointer.OverInteractive, "Whole slider hit bounds receive the same hover feedback as a button");
+    var alpha = outline.effectColor.a;
+    s.Frame(1);
+    Check(outline.enabled && outline.effectColor.a > alpha, "Dragging a live slider has distinct feedback");
+    s.Slider.interactable = false;
+    s.Frame(1);
+    Check(!outline.enabled && !s.Pointer.OverInteractive && !ControllerUiPointer.Interactive(s.Slider.gameObject),
+        "Disabled rows clear the pressed outline and reject mouse and controller hover");
+}
 checks += CursorChecks.Run();
+checks += MapChecks.Run();
 Console.WriteLine($"Controller pointer: {checks} assertions passed (production cursor, focus, dispatch and ownership; no headset simulation).");
 
 sealed class Scene
@@ -297,6 +526,7 @@ sealed class Scene
         GraphicRegistry.All[canvas].Add(Background);
         Right = new ControllerSample { Valid = true, AimPosition = new(.25f, 0, 0) };
         Aim(false, new(0, 0, 1));
+        ModConfiguration.Instance.ControllerBindings.AllowPrimaryOrder = true;
         ModConfiguration.Instance.ControllerBindings.PointerEnabled.Value = true;
     }
     public void EnableLeft()
@@ -360,4 +590,11 @@ sealed class TestToggle : Selectable, IPointerClickHandler, IPointerDownHandler,
         Clicks++;
         Value = !Value;
     }
+}
+
+sealed class HoverObserver : Behaviour, IPointerEnterHandler, IPointerExitHandler
+{
+    public int Enters, Exits;
+    public void OnPointerEnter(PointerEventData data) => Enters++;
+    public void OnPointerExit(PointerEventData data) => Exits++;
 }

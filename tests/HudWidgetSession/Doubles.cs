@@ -59,6 +59,7 @@ namespace UnityEngine
         public float magnitude => MathF.Sqrt(x * x + y * y + z * z);
         public static Vector3 operator +(Vector3 a, Vector3 b) => new(a.x + b.x, a.y + b.y, a.z + b.z);
         public static Vector3 operator -(Vector3 a, Vector3 b) => new(a.x - b.x, a.y - b.y, a.z - b.z);
+        public static Vector3 operator *(Vector3 a, float k) => new(a.x * k, a.y * k, a.z * k);
         public static bool operator ==(Vector3 a, Vector3 b) => a.Equals(b);
         public static bool operator !=(Vector3 a, Vector3 b) => !a.Equals(b);
         public bool Equals(Vector3 value) => x == value.x && y == value.y && z == value.z;
@@ -287,6 +288,7 @@ namespace NOVR.VrUi.SpecialBehavior
             Application.onBeforeRender += Place;
         }
         private bool Ready() => ReadyBoundary;
+        private bool WristsAvailable() => false;
         private void Place() => Effects.Events.Add("draw:" + _editing);
         private void CreateWidget(string id)
         {
@@ -295,7 +297,7 @@ namespace NOVR.VrUi.SpecialBehavior
         }
         internal void RefreshForCheck() => RefreshContext();
         internal void InitializeForCheck(bool valid, Vector3 head, float now, int frame) => InitializePlacement(valid, head, now, frame);
-        internal bool PlacementReadyForCheck(string id) => PlacementReady(id);
+        internal bool HasWidgetForCheck(string id) => _widgets.ContainsKey(id);
         internal bool InputReadyForCheck() => CanUpdateEdit();
         internal void DisableForCheck() => OnDisable();
         internal HudWidgetPose PoseForCheck(string id) => _poses[id];

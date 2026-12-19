@@ -11,6 +11,7 @@ namespace UnityEngine
     public static class Cursor { public static bool visible = true; public static CursorLockMode lockState; }
     public readonly record struct Color(float r, float g, float b, float a)
     {
+        public static Color black => new(0, 0, 0, 1);
         public static Color white => new(1, 1, 1, 1);
         public static Color Lerp(Color a, Color b, float value) => value >= .5f ? b : a;
         public static implicit operator Color(Color32 value) => new(value.r / 255f, value.g / 255f, value.b / 255f, value.a / 255f);
@@ -38,7 +39,8 @@ namespace UnityEngine
         public bool useWorldSpace, receiveShadows; public int positionCount;
         public float startWidth, endWidth; public Rendering.ShadowCastingMode shadowCastingMode;
         public Material? sharedMaterial;
-        public void SetPosition(int index, Vector3 value) { }
+        public readonly Vector3[] Positions = new Vector3[2];
+        public void SetPosition(int index, Vector3 value) => Positions[index] = value;
     }
     public static class RectTransformUtility
     {
@@ -52,7 +54,7 @@ namespace UnityEngine.Rendering
 }
 namespace UnityEngine.UI
 {
-    public sealed class RawImage : Graphic { public Texture2D? texture; public Color color; }
+    public sealed class RawImage : Graphic { public Texture2D? texture; }
 }
 namespace UnityEngine.InputSystem.Controls
 {

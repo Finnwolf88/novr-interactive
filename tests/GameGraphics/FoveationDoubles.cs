@@ -3,7 +3,7 @@ namespace NOVR
     internal sealed class ModConfiguration
     {
         internal static ModConfiguration Instance = new();
-        internal readonly Rendering.FixedFoveationSettings FixedFoveation = new();
+        internal readonly Rendering.FixedFoveationSettings FixedFoveation = new(new BepInEx.Configuration.ConfigFile());
         internal readonly Rendering.ImageQualitySettings ImageQuality = new();
     }
 }
@@ -27,21 +27,31 @@ namespace NOVR.Rendering
             FilterCockpitScreens = new(true), SmoothCockpitMap = new(true);
     }
 
-    internal sealed class FixedFoveationSettings
+    internal static class LinuxGazeShading
     {
-        internal readonly SettingValue<FixedFoveationLevel> Level = new(FixedFoveationLevel.Off);
-        internal readonly SettingValue<bool> UseEyeTracking = new(false), MeasureGpuCost = new(false);
-        internal FixedFoveationLevel RequestedLevel => FixedFoveationPolicy.Normalize((int)Level.Value);
+        internal static string FixedStatus = "Off";
     }
 
     // The native/runtime boundary records page intent only. Runtime eligibility
     // and application/failure behavior is production-linked in its own suite.
     internal static class FixedFoveationRuntime
     {
+        internal static bool WindowsRenderer;
         internal static bool IsAvailable;
+        internal static string TrackingLine = "";
         internal static string Status = "Unavailable on Linux/Proton.";
         internal static string EyeTrackingStatus = "Centre: fixed.";
         internal static readonly List<string> Calls = new();
+
+        internal static void RequestProbe() => Calls.Add("probe");
+        internal static void FollowEyes(bool enabled)
+        {
+            Calls.Add("follow:" + enabled);
+            if (enabled && !IsAvailable) return;
+            if (enabled && ModConfiguration.Instance.FixedFoveation.RequestedLevel == FixedFoveationLevel.Off)
+                SetLevel((int)FixedFoveationLevel.Balanced);
+            SetEyeTracking(enabled);
+        }
 
         internal static void SetLevel(int value)
         {
@@ -61,9 +71,11 @@ namespace NOVR.Rendering
             if (value && !IsAvailable) return;
             ModConfiguration.Instance.FixedFoveation.MeasureGpuCost.Value = value;
         }
-        internal static void Reset(bool available)
+        internal static void Reset(bool available, bool windows = false)
         {
             ModConfiguration.Instance = new();
+            WindowsRenderer = windows;
+            TrackingLine = "";
             IsAvailable = available;
             Status = available ? "Off. Compatible NVIDIA hardware detected." : "Unavailable on Linux/Proton.";
             EyeTrackingStatus = "Centre: fixed.";

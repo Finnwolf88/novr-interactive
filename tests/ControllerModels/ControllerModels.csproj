@@ -6,6 +6,7 @@
     <Compile Include="../../NOVR/VrUi/Controllers/RenderModelInfo.cs" Link="RenderModelInfo.cs" />
     <Compile Include="../../NOVR/VrUi/Controllers/SteamVrRenderModels.cs" Link="SteamVrRenderModels.cs" />
     <Compile Include="../../NOVR/VrUi/Controllers/ControllerModelFamily.cs" Link="ControllerModelFamily.cs" />
+    <Compile Include="../../NOVR/VrUi/Controllers/ControllerGripMesh.cs" Link="ControllerGripMesh.cs" />
     <Compile Include="../../NOVR/VrUi/Controllers/ControllerCallouts.cs" Link="ControllerCallouts.cs" />
     <Compile Include="../../NOVR/VrUi/Controllers/ControllerPartShape.cs" Link="ControllerPartShape.cs" />
     <Compile Include="../../NOVR/VrCamera/TeleportGesture.cs" Link="TeleportGesture.cs" />

@@ -46,6 +46,16 @@ internal static class NativePlayerSettingsAccess
         }
     }
 
+    internal static void SetWeaponIndicator(int position)
+    {
+        // 0.35 distinguishes the physical display, corner panel and hidden mode.
+        if (position is < 0 or > 2)
+            throw new ArgumentOutOfRangeException(nameof(position));
+        PlayerSettings.hudWeapons = position;
+        PlayerPrefs.SetInt("HUDWeapons", position);
+        ApplyHudSettings();
+    }
+
     internal static void SetHudBool(string key, bool value, Action<bool> assign)
     {
         assign(value);

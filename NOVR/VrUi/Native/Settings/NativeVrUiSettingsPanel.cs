@@ -1,333 +1,253 @@
 using System;
+using BepInEx.Configuration;
 using UnityEngine;
+using UnityEngine.Events;
 using UnityEngine.UI;
 
 namespace NOVR.VrUi.Native;
 
 public sealed class NativeVrUiSettingsPanel : MonoBehaviour
 {
-    private const float DefaultScale = 1.25f;
-    private const float DefaultDistance = 3.0f;
-    private const float DefaultHeightOffset = 0.0f;
-    private const float MinScale = 0.75f;
-    private const float MaxScale = 2.0f;
-    private const float MinDistance = 1.5f;
-    private const float MaxDistance = 6.0f;
-    private const float MinHeightOffset = -0.25f;
-    private const float MaxHeightOffset = 1.0f;
-
-    private static readonly Color BackgroundColor = new(0.025f, 0.035f, 0.045f, 0.93f);
-    private static readonly Color PanelColor = new(0.05f, 0.06f, 0.065f, 0.94f);
-    private static readonly Color ButtonColor = new(0.24f, 0.29f, 0.31f, 0.96f);
-    private static readonly Color BackButtonColor = new(0.62f, 0.12f, 0.14f, 0.96f);
-    private static readonly Color ActionButtonColor = new(0.12f, 0.34f, 0.20f, 0.96f);
-    private static readonly Color ToggleOnColor = new(0.12f, 0.34f, 0.20f, 0.96f);
-    private static readonly Color ToggleOffColor = new(0.54f, 0.16f, 0.14f, 0.96f);
+    private static readonly Color Navy = new Color32(12, 27, 39, 255);
+    private static readonly Color Surface = new Color32(20, 42, 57, 255);
+    private static readonly Color Control = new Color32(32, 65, 82, 255);
+    private static readonly Color Track = new Color32(60, 95, 111, 255);
+    private static readonly Color Mint = new Color32(80, 224, 191, 255);
+    private static readonly Color Cyan = new Color32(175, 220, 233, 255);
+    private static readonly Color Amber = new Color32(255, 196, 108, 255);
+    private static readonly Color Warning = new Color32(76, 54, 35, 255);
 
     private RectTransform? _container;
-    private Font? _font;
-    private Text? _nativeUiValueText;
-    private Button? _nativeUiToggleButton;
-    private Text? _scaleValueText;
-    private Text? _distanceValueText;
-    private Text? _heightValueText;
-    private Text? _statusText;
-    private Text? _restartText;
-    private bool _restartArmed;
-    private const string RestartLabel = "RESTART WITHOUT VR";
-    private Action? _close;
-    private Action? _recenter;
+    private Font _font = null!;
+    private Button _mode = null!;
+    private Text _modeLabel = null!, _status = null!, _restartHint = null!;
+    private RectTransform _switchThumb = null!;
+    private Button _restart = null!, _confirm = null!, _cancel = null!;
+    private Action? _close, _recenter, _refreshPlacement;
 
     public void Initialize(RectTransform root, Action close, Action recenter)
     {
-        _font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         _close = close;
         _recenter = recenter;
-        BuildLayout(root);
+        _container = Rect("Native VR UI Settings", root, Vector2.zero, root.sizeDelta);
+        // Catch clicks on the background during panel transitions. Decorative
+        // graphics and labels inside the page never intercept a pointer.
+        Panel("Background", _container, Vector2.zero, root.sizeDelta, Navy, true);
+        Button("Main menu", _container, "‹   Main menu", new(-583, 397), new(214, 66), Control, Cyan, Close, 23);
+        Label("Title", _container, "VR menu settings", new(-123, 397), new(620, 72), 42, Color.white, bold: true);
+        Label("Save behavior", _container, "Changes save automatically", new(459, 397), new(462, 44), 22, Cyan, TextAnchor.MiddleRight);
+
+        var placement = Panel("Placement", _container, new(-249, 0), new(882, 654), Surface);
+        Label("Placement heading", placement, "Menu placement", new(-198, 268), new(400, 48), 30, Color.white, bold: true);
+        Button("Reset", placement, "Reset placement", new(287, 268), new(222, 54), Control, Cyan, ResetDefaults, 21);
+        Panel("Divider", placement, new(0, 220), new(796, 2), Control);
+        var config = ModConfiguration.Instance;
+        AddRange(placement, "Menu size", 154, config.NativeMenuScale, .75f, 2f, .05f, value => $"{value:0.00}×");
+        AddRange(placement, "Distance from headset", 28, config.NativeMenuDistance, 1.5f, 6f, .1f, value => $"{value:0.0} m");
+        AddRange(placement, "Height from eye level", -98, config.NativeMenuHeightOffset, -.25f, 1f, .05f,
+            value => $"{value:+0.00;-0.00;0.00} m");
+        Panel("Divider", placement, new(0, -191), new(796, 2), Control);
+        Button("Recenter", placement, "Recenter menu", new(-239, -258), new(318, 78), Mint, Navy, Recenter, 26, true);
+        Label("Recenter hint", placement, "Look where you want the menu.\nIt will move there in two seconds.",
+            new(180, -258), new(436, 82), 22, Cyan);
+
+        var mode = Panel("Menu style", _container, new(456, 175), new(468, 304), Surface);
+        Label("Menu heading", mode, "Menu style", new(0, 96), new(394, 48), 30, Color.white, bold: true);
+        Label("Menu choice", mode, "NOVR menus", new(-76, 20), new(242, 54), 24, Color.white);
+        _mode = Button("Menu switch", mode, "On", new(131, 20), new(132, 62), Mint, Navy, ToggleNativeUi, 22, true);
+        _modeLabel = _mode.GetComponentInChildren<Text>();
+        _modeLabel.rectTransform.sizeDelta = new Vector2(70, 54);
+        _switchThumb = Panel("Switch thumb", _mode.transform, new(35, 0), new(40, 40), Navy);
+        Label("Menu hint", mode, "Turn off for the game’s menus.\nChoose VR UI ON there to return.",
+            new(0, -77), new(394, 86), 21, Cyan);
+
+        var desktop = Panel("Desktop mode", _container, new(456, -175), new(468, 304), Surface);
+        Label("Desktop heading", desktop, "Play on desktop", new(0, 96), new(394, 48), 30, Color.white, bold: true);
+        _restartHint = Label("Restart hint", desktop, "", new(0, 20), new(394, 86), 21, Cyan);
+        _restart = Button("Desktop restart", desktop, "Restart without VR", new(0, -78), new(394, 68), Warning, Amber,
+            () => SetConfirmation(true), 23, true);
+        // The centre of the first button falls in the gap between the two
+        // choices, so a second click there cannot confirm a restart.
+        _cancel = Button("Cancel restart", desktop, "Cancel", new(-104, -78), new(186, 68), Control, Cyan,
+            () => SetConfirmation(false), 22);
+        _confirm = Button("Confirm restart", desktop, "Confirm restart", new(104, -78), new(186, 68), Amber, Navy,
+            RestartWithoutVr, 21, true);
+        _status = Label("Status", _container, "", new(0, -398), new(1380, 92), 23, Cyan, TextAnchor.MiddleCenter);
+        LayerHelper.SetLayerRecursive(_container, LayerHelper.GetVrUiLayer());
+        Refresh();
+        NativePanelTransition.SetVisible(_container, false, instant: true);
     }
 
     public void SetVisible(bool visible)
     {
         if (_container == null)
             return;
-
         if (visible)
-        {
-            RefreshValues();
-        }
-
+            Refresh();
+        else
+            SetConfirmation(false);
         NativePanelTransition.SetVisible(_container, visible);
     }
 
-    private void BuildLayout(RectTransform root)
+    // Whole steps keep dragging and the fine controls on the same scale.
+    // Refreshing the visual position must never rewrite the saved preference.
+    private void AddRange(RectTransform parent, string name, float y, ConfigEntry<float> setting,
+        float min, float max, float step, Func<float, string> format)
     {
-        _container = CreateContainer("Native VR UI Settings", root, root.sizeDelta);
-        CreateImage("Background", _container, BackgroundColor, Vector2.zero, _container.sizeDelta);
-        CreateText("Header", _container, "VR UI SETTINGS", new Vector2(0f, NativeUiLayout.HeaderY), NativeUiLayout.HeaderSize, 22, TextAnchor.MiddleCenter, Color.white);
+        var row = Rect(name, parent, new(0, y), new(796, 112));
+        Label(name + " label", row, name, new(-148, 29), new(500, 42), 24, Color.white);
+        var value = Label(name + " value", row, "", new(290, 29), new(216, 42), 26, Mint, TextAnchor.MiddleRight, true);
+        var bar = Panel(name + " slider", row, new(0, -26), new(632, 58), Surface, true);
+        var track = Panel("Track", bar, Vector2.zero, new(600, 10), Track);
+        var fill = Panel("Fill", track, Vector2.zero, Vector2.zero, Mint);
+        fill.anchorMin = Vector2.zero;
+        fill.anchorMax = Vector2.one;
+        var travel = Rect("Travel", bar, Vector2.zero, new(600, 38));
+        var thumb = Panel("Handle", travel, Vector2.zero, new(24, 0), Color.white);
+        var slider = bar.gameObject.AddComponent<Slider>();
+        slider.wholeNumbers = true;
+        slider.minValue = 0;
+        slider.maxValue = Mathf.Round((max - min) / step);
+        slider.handleRect = thumb;
+        slider.fillRect = fill;
+        slider.targetGraphic = thumb.GetComponent<Image>();
 
-        var panel = CreatePanel("VR UI Settings Panel", _container, PanelColor, Vector2.zero, new Vector2(980f, 720f));
-        CreateText("Panel Header", panel, "MENU MODE", new Vector2(0f, 310f), new Vector2(860f, 34f), 19, TextAnchor.MiddleCenter, Color.white);
-
-        CreateToggleRow(
-            panel,
-            "NATIVE VR UI",
-            "Use NOVR's native menu instead of the stock rendered UI.",
-            new Vector2(0f, 230f));
-
-        CreateText("Placement Header", panel, "PLACEMENT", new Vector2(0f, 145f), new Vector2(860f, 30f), 17, TextAnchor.MiddleCenter, new Color(0.84f, 0.90f, 0.92f, 1f));
-
-        CreateSettingRow(
-            panel,
-            "SCALE",
-            "Overall native menu size.",
-            new Vector2(0f, 65f),
-            () => ChangeScale(-0.05f),
-            () => ChangeScale(0.05f),
-            out _scaleValueText);
-
-        CreateSettingRow(
-            panel,
-            "DISTANCE",
-            "Meters from your headset when opened or recentered.",
-            new Vector2(0f, -45f),
-            () => ChangeDistance(-0.1f),
-            () => ChangeDistance(0.1f),
-            out _distanceValueText);
-
-        CreateSettingRow(
-            panel,
-            "HEIGHT OFFSET",
-            "Vertical offset in meters relative to your headset.",
-            new Vector2(0f, -155f),
-            () => ChangeHeightOffset(-0.05f),
-            () => ChangeHeightOffset(0.05f),
-            out _heightValueText);
-
-        CreateMenuButton("RESET DEFAULTS", panel, new Vector2(-320f, -290f), new Vector2(220f, 42f), ButtonColor, ResetDefaults, 13);
-        CreateMenuButton("RECENTER", panel, new Vector2(-90f, -290f), new Vector2(180f, 42f), ActionButtonColor, Recenter, 14);
-        // Closes the game and starts it again on the desktop. Two clicks, so a
-        // stray pointer press cannot end the session.
-        _restartText = CreateMenuButton(RestartLabel, panel, new Vector2(230f, -290f), new Vector2(300f, 42f), ToggleOffColor, RestartWithoutVr, 13)
-            .GetComponentInChildren<Text>();
-        _statusText = CreateText("Status", panel, "", new Vector2(0f, -340f), new Vector2(860f, 34f), 13, TextAnchor.MiddleCenter, new Color(0.84f, 0.90f, 0.92f, 1f));
-
-        CreateMenuButton("BACK", _container, new Vector2(NativeUiLayout.FooterLeftX, NativeUiLayout.FooterY), NativeUiLayout.FooterButtonSize, BackButtonColor, Close, 15);
-        NativePanelTransition.SetVisible(_container, false, instant: true);
+        void Change(float position)
+        {
+            if (float.IsNaN(position) || float.IsInfinity(position))
+                return;
+            var next = Mathf.Clamp(min + Mathf.Round(position) * step, min, max);
+            if (Math.Abs(setting.Value - next) < .00001f)
+                return;
+            setting.Value = next;
+            SaveAndRefresh();
+        }
+        var less = Button(name + " less", row, "−", new(-367, -26), new(62, 58), Control, Cyan,
+            () => Change(slider.value - 1), 32);
+        var more = Button(name + " more", row, "+", new(367, -26), new(62, 58), Control, Cyan,
+            () => Change(slider.value + 1), 32);
+        slider.onValueChanged.AddListener(Change);
+        _refreshPlacement += () =>
+        {
+            slider.SetValueWithoutNotify((setting.Value - min) / step);
+            value.text = format(setting.Value);
+            less.interactable = slider.value > slider.minValue;
+            more.interactable = slider.value < slider.maxValue;
+        };
     }
 
-    private void CreateToggleRow(RectTransform parent, string label, string description, Vector2 anchoredPosition)
+    private void Refresh(string status = "")
     {
-        var row = CreatePanel($"{label} Row", parent, new Color(0.08f, 0.095f, 0.105f, 0.72f), anchoredPosition, new Vector2(860f, 82f));
-        CreateText($"{label} Label", row, label, new Vector2(-280f, 16f), new Vector2(250f, 28f), 17, TextAnchor.MiddleLeft, Color.white);
-        CreateText($"{label} Description", row, description, new Vector2(-280f, -18f), new Vector2(430f, 28f), 12, TextAnchor.MiddleLeft, new Color(0.75f, 0.82f, 0.84f, 1f));
-        _nativeUiToggleButton = CreateMenuButton("ON", row, new Vector2(290f, 0f), new Vector2(150f, 40f), ToggleOnColor, ToggleNativeUi, 15);
-        _nativeUiValueText = _nativeUiToggleButton.GetComponentInChildren<Text>();
+        SetConfirmation(false);
+        _refreshPlacement?.Invoke();
+        var enabled = ModConfiguration.Instance.EnableNativeMenuUi.Value;
+        NativeButtonFeedback.SetNormalColor(_mode, enabled ? Mint : Control);
+        _modeLabel.text = enabled ? "On" : "Off";
+        _modeLabel.color = enabled ? Navy : Color.white;
+        _modeLabel.rectTransform.anchoredPosition = new Vector2(enabled ? -23 : 23, 0);
+        _switchThumb.anchoredPosition = new Vector2(enabled ? 35 : -35, 0);
+        _switchThumb.GetComponent<Image>()!.color = enabled ? Navy : Cyan;
+        _status.text = status;
+        _status.color = Mint;
     }
 
-    private void CreateSettingRow(
-        RectTransform parent,
-        string label,
-        string description,
-        Vector2 anchoredPosition,
-        UnityEngine.Events.UnityAction decrease,
-        UnityEngine.Events.UnityAction increase,
-        out Text valueText)
+    private void SaveAndRefresh(string status = "")
     {
-        var row = CreatePanel($"{label} Row", parent, new Color(0.08f, 0.095f, 0.105f, 0.72f), anchoredPosition, new Vector2(860f, 82f));
-        CreateText($"{label} Label", row, label, new Vector2(-280f, 16f), new Vector2(220f, 28f), 17, TextAnchor.MiddleLeft, Color.white);
-        CreateText($"{label} Description", row, description, new Vector2(-280f, -18f), new Vector2(360f, 28f), 12, TextAnchor.MiddleLeft, new Color(0.75f, 0.82f, 0.84f, 1f));
-        CreateMenuButton("-", row, new Vector2(120f, 0f), new Vector2(54f, 38f), ButtonColor, decrease, 18);
-        valueText = CreateText($"{label} Value", row, "", new Vector2(230f, 0f), new Vector2(130f, 38f), 16, TextAnchor.MiddleCenter, Color.white);
-        CreateMenuButton("+", row, new Vector2(340f, 0f), new Vector2(54f, 38f), ButtonColor, increase, 18);
-    }
-
-    private void ChangeScale(float delta)
-    {
-        var config = ModConfiguration.Instance;
-        var value = RoundToStep(Mathf.Clamp(config.NativeMenuScale.Value + delta, MinScale, MaxScale), 0.05f);
-        config.NativeMenuScale.Value = value;
-        SaveAndRefresh("Scale updated.");
-    }
-
-    private void ChangeDistance(float delta)
-    {
-        var config = ModConfiguration.Instance;
-        var value = RoundToStep(Mathf.Clamp(config.NativeMenuDistance.Value + delta, MinDistance, MaxDistance), 0.1f);
-        config.NativeMenuDistance.Value = value;
-        SaveAndRefresh("Distance updated.");
-    }
-
-    private void ChangeHeightOffset(float delta)
-    {
-        var config = ModConfiguration.Instance;
-        var value = RoundToStep(Mathf.Clamp(config.NativeMenuHeightOffset.Value + delta, MinHeightOffset, MaxHeightOffset), 0.05f);
-        config.NativeMenuHeightOffset.Value = value;
-        SaveAndRefresh("Height offset updated.");
+        ModConfiguration.Instance.Config.Save();
+        Refresh(status);
     }
 
     private void ResetDefaults()
     {
         var config = ModConfiguration.Instance;
-        config.NativeMenuScale.Value = DefaultScale;
-        config.NativeMenuDistance.Value = DefaultDistance;
-        config.NativeMenuHeightOffset.Value = DefaultHeightOffset;
-        SaveAndRefresh("VR UI settings reset.");
+        config.NativeMenuScale.Value = 1.25f;
+        config.NativeMenuDistance.Value = 3f;
+        config.NativeMenuHeightOffset.Value = 0;
+        SaveAndRefresh("Menu placement reset.");
     }
 
     private void ToggleNativeUi()
     {
-        var config = ModConfiguration.Instance;
-        var nextValue = !config.EnableNativeMenuUi.Value;
-        config.EnableNativeMenuUi.Value = nextValue;
-        config.Config.Save();
-        RefreshValues();
-        SetStatus(nextValue
-            ? "Native VR UI enabled."
-            : "Native VR UI disabled. Use the headset VR UI ON button to return.");
+        var setting = ModConfiguration.Instance.EnableNativeMenuUi;
+        setting.Value = !setting.Value;
+        SaveAndRefresh();
     }
 
     private void Recenter()
     {
-        DisarmRestart();
+        SetConfirmation(false);
         _recenter?.Invoke();
-        SetStatus("Recenter queued. Look where you want the menu.");
+    }
+
+    private void SetConfirmation(bool armed)
+    {
+        _restart.gameObject.SetActive(!armed);
+        _confirm.gameObject.SetActive(armed);
+        _cancel.gameObject.SetActive(armed);
+        _restartHint.text = armed ? "Close the game now and restart without VR?" :
+            "This closes the game and starts it again on your monitor.";
+        _restartHint.color = armed ? Amber : Cyan;
+        _status.text = "";
     }
 
     private void RestartWithoutVr()
     {
-        if (!_restartArmed)
-        {
-            _restartArmed = true;
-            if (_restartText != null)
-                _restartText.text = "CONFIRM RESTART";
-            SetStatus("The game will close and start again without VR. Click again to confirm.");
+        if (!_confirm.gameObject.activeInHierarchy)
             return;
-        }
-        DisarmRestart();
-        SetStatus(Compatibility.VrModeRestart.Restart(flat: true) ?? "Restarting without VR...");
-    }
-
-    private void DisarmRestart()
-    {
-        _restartArmed = false;
-        if (_restartText != null)
-            _restartText.text = RestartLabel;
+        SetConfirmation(false);
+        var error = Compatibility.VrModeRestart.Restart(flat: true);
+        _status.text = error ?? "Restarting without VR…";
+        _status.color = error == null ? Mint : Amber;
     }
 
     private void Close()
     {
+        SetConfirmation(false);
         _close?.Invoke();
     }
 
-    private void SaveAndRefresh(string status)
+    private static RectTransform Rect(string name, Transform parent, Vector2 point, Vector2 size)
     {
-        ModConfiguration.Instance.Config.Save();
-        RefreshValues();
-        SetStatus(status);
+        var rect = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
+        rect.SetParent(parent, false);
+        rect.sizeDelta = size;
+        rect.anchoredPosition = point;
+        return rect;
     }
 
-    private void RefreshValues()
+    private static RectTransform Panel(string name, Transform parent, Vector2 point, Vector2 size, Color color, bool target = false)
     {
-        // Opening the panel or changing anything else withdraws a half-given restart.
-        DisarmRestart();
-        var config = ModConfiguration.Instance;
-        RefreshNativeUiToggle(config.EnableNativeMenuUi.Value);
-        if (_scaleValueText != null)
-            _scaleValueText.text = $"{config.NativeMenuScale.Value:0.00}x";
-        if (_distanceValueText != null)
-            _distanceValueText.text = $"{config.NativeMenuDistance.Value:0.0} m";
-        if (_heightValueText != null)
-            _heightValueText.text = $"{config.NativeMenuHeightOffset.Value:+0.00;-0.00;0.00} m";
-    }
-
-    private void RefreshNativeUiToggle(bool enabled)
-    {
-        if (_nativeUiValueText != null)
-        {
-            _nativeUiValueText.text = enabled ? "ON" : "OFF";
-        }
-
-        if (_nativeUiToggleButton != null)
-        {
-            NativeButtonFeedback.SetNormalColor(_nativeUiToggleButton, enabled ? ToggleOnColor : ToggleOffColor);
-        }
-    }
-
-    private void SetStatus(string status)
-    {
-        if (_statusText != null)
-        {
-            _statusText.text = status;
-        }
-    }
-
-    private static float RoundToStep(float value, float step)
-    {
-        return Mathf.Round(value / step) * step;
-    }
-
-    private RectTransform CreateContainer(string name, RectTransform parent, Vector2 size)
-    {
-        var gameObject = new GameObject(name);
-        gameObject.transform.SetParent(parent, false);
-        LayerHelper.SetLayerRecursive(gameObject.transform, LayerHelper.GetVrUiLayer());
-
-        var rectTransform = gameObject.AddComponent<RectTransform>();
-        rectTransform.sizeDelta = size;
-        rectTransform.anchoredPosition = Vector2.zero;
-        return rectTransform;
-    }
-
-    private RectTransform CreatePanel(string name, RectTransform parent, Color color, Vector2 anchoredPosition, Vector2 size)
-    {
-        return CreateImage(name, parent, color, anchoredPosition, size);
-    }
-
-    private RectTransform CreateImage(string name, RectTransform parent, Color color, Vector2 anchoredPosition, Vector2 size)
-    {
-        var gameObject = new GameObject(name);
-        gameObject.transform.SetParent(parent, false);
-        LayerHelper.SetLayerRecursive(gameObject.transform, LayerHelper.GetVrUiLayer());
-
-        var rectTransform = gameObject.AddComponent<RectTransform>();
-        rectTransform.sizeDelta = size;
-        rectTransform.anchoredPosition = anchoredPosition;
-
-        var image = gameObject.AddComponent<Image>();
+        var rect = Rect(name, parent, point, size);
+        var image = rect.gameObject.AddComponent<Image>();
         image.color = color;
-        return rectTransform;
+        image.raycastTarget = target;
+        return rect;
     }
 
-    private Text CreateText(string name, RectTransform parent, string text, Vector2 anchoredPosition, Vector2 size, int fontSize, TextAnchor alignment, Color color)
+    private Text Label(string name, Transform parent, string content, Vector2 point, Vector2 size, int fontSize,
+        Color color, TextAnchor align = TextAnchor.MiddleLeft, bool bold = false)
     {
-        var gameObject = new GameObject(name);
-        gameObject.transform.SetParent(parent, false);
-        LayerHelper.SetLayerRecursive(gameObject.transform, LayerHelper.GetVrUiLayer());
-
-        var rectTransform = gameObject.AddComponent<RectTransform>();
-        rectTransform.sizeDelta = size;
-        rectTransform.anchoredPosition = anchoredPosition;
-
-        var textComponent = gameObject.AddComponent<Text>();
-        textComponent.text = text;
-        textComponent.font = _font;
-        textComponent.fontSize = fontSize;
-        textComponent.alignment = alignment;
-        textComponent.color = color;
-        textComponent.horizontalOverflow = HorizontalWrapMode.Wrap;
-        textComponent.verticalOverflow = VerticalWrapMode.Truncate;
-        textComponent.raycastTarget = false;
-        return textComponent;
+        var label = Rect(name, parent, point, size).gameObject.AddComponent<Text>();
+        label.font = _font;
+        label.text = content;
+        label.fontSize = fontSize;
+        label.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
+        label.alignment = align;
+        label.color = color;
+        label.raycastTarget = false;
+        return label;
     }
 
-    private Button CreateMenuButton(string label, RectTransform parent, Vector2 anchoredPosition, Vector2 size, Color color, UnityEngine.Events.UnityAction onClick, int fontSize = 15)
+    private Button Button(string name, Transform parent, string caption, Vector2 point, Vector2 size,
+        Color color, Color text, UnityAction action, int fontSize, bool bold = false)
     {
-        var rectTransform = CreateImage(label, parent, color, anchoredPosition, size);
-        var button = rectTransform.gameObject.AddComponent<Button>();
-        button.targetGraphic = rectTransform.GetComponent<Image>();
-        button.onClick.AddListener(onClick);
+        var rect = Panel(name, parent, point, size, color, true);
+        var button = rect.gameObject.AddComponent<Button>();
+        button.targetGraphic = rect.GetComponent<Image>();
+        button.onClick.AddListener(action);
         NativeButtonFeedback.Configure(button, color);
-        CreateText($"{label} Text", rectTransform, label, Vector2.zero, size, fontSize, TextAnchor.MiddleCenter, Color.white);
+        Label(name + " text", rect, caption, Vector2.zero, size, fontSize, text, TextAnchor.MiddleCenter, bold);
         return button;
     }
 }

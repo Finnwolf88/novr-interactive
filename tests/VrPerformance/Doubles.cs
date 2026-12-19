@@ -20,9 +20,14 @@ namespace HarmonyLib
 
     [AttributeUsage(AttributeTargets.Method)]
     public sealed class HarmonyTargetMethod : Attribute { }
+    public sealed class HarmonyPrepare : Attribute { }
+    public sealed class HarmonyTranspiler : Attribute { }
+    public sealed record CodeInstruction(System.Reflection.Emit.OpCode opcode, object? operand = null);
 
     public static class AccessTools
     {
+        public static MethodInfo Method(Type type, string name) =>
+            type.GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic) ?? throw new MissingMethodException();
         public delegate ref TField FieldRef<T, TField>(T instance);
 
         public static FieldRef<T, TField> FieldRefAccess<T, TField>(string fieldName)
@@ -119,6 +124,7 @@ namespace UnityEngine
     {
         internal static readonly List<string> Logs = new();
         public static void Log(object message) => Logs.Add(message.ToString() ?? "");
+        public static void LogWarning(object message) => Log(message);
     }
 
     public struct Color
@@ -151,9 +157,15 @@ namespace UnityEngine.Rendering
 
     public static class RenderPipelineManager
     {
-        public static event Action<ScriptableRenderContext, Camera[]>? endFrameRendering;
-        internal static int Subscribers => endFrameRendering?.GetInvocationList().Length ?? 0;
-        internal static void EndFrame() => endFrameRendering?.Invoke(default, Array.Empty<Camera>());
+        public static event Action<ScriptableRenderContext, Camera>? beginCameraRendering, endCameraRendering;
+        internal static void BeginCamera(Camera camera) => beginCameraRendering?.Invoke(default, camera);
+        internal static void EndCamera(Camera camera) => endCameraRendering?.Invoke(default, camera);
+        internal static int CameraHooks => (beginCameraRendering?.GetInvocationList().Length ?? 0) +
+            (endCameraRendering?.GetInvocationList().Length ?? 0);
+        public static event Action<ScriptableRenderContext, List<Camera>>? endContextRendering;
+        internal static int Subscribers => endContextRendering?.GetInvocationList().Length ?? 0;
+        private static readonly List<Camera> Cameras = new();
+        internal static void EndContext() => endContextRendering?.Invoke(default, Cameras);
     }
 }
 
@@ -252,6 +264,6 @@ namespace NOVR
         internal static ModConfiguration? Current;
         internal static ModConfiguration Instance => Current ?? throw new InvalidOperationException("uninitialized");
         internal readonly Setting ShareEyeShadows = new(true);
-        internal readonly Setting HalfRateCockpitScreens = new(true);
+        internal readonly Setting HalfRateCockpitScreens = new(false);
     }
 }

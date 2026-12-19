@@ -326,6 +326,7 @@ using (var f = new Fixture())
     Shader.MissingProperties.Clear();
     MotionControlVisuals.ActiveRoot = null;
 }
+WarmupChecks.Run(Check);
 Console.WriteLine($"{count} source-linked hand/UI and control/UI depth checks passed; GPU rendering requires in-headset confirmation.");
 
 sealed class Fixture : IDisposable

@@ -11,6 +11,7 @@ var assertions = 0;
 void yes(bool value) { assertions++; if (!value) throw new Exception("Controller runtime assertion " + assertions); }
 void near(float a, float b) => yes(Math.Abs(a - b) < .0001f);
 TrackingAvailabilityChecks.Run(yes);
+LinuxTrackingChecks.Run(yes);
 DeviceState tracking() => new DeviceState().Set(CommonUsages.isTracked, true)
     .Set(CommonUsages.trackingState, InputTrackingState.Position | InputTrackingState.Rotation)
     .Set(CommonUsages.devicePosition, new Vector3(.2f, 1.1f, -.3f)).Set(CommonUsages.deviceRotation, Quaternion.identity);
@@ -65,6 +66,7 @@ var common = tracking().Set(CommonUsages.grip, .27f).Set(CommonUsages.trigger, .
 install(true, touch, common);
 var legacy = TrackedControllers.Read(true);
 yes(!legacy.Primary && !legacy.Secondary && !legacy.StickClick && !legacy.Menu);
+yes((legacy.UnavailableButtons & (1 << (int)ControllerButton.Secondary)) == 0);
 near(legacy.Grip, .27f);
 near(legacy.Trigger, .36f);
 // A coherent sample stays unchanged within a frame, then sees the next input.
@@ -79,12 +81,17 @@ button(touch, "thumbstickTouched");
 install(true, touch, tracking());
 var presence = TrackedControllers.Read(true);
 yes(presence.PrimaryTouched && presence.ThumbstickTouched && !presence.Primary && !presence.StickClick);
+yes((presence.UnavailableButtons & (1 << (int)ControllerButton.Secondary)) != 0);
+yes((presence.UnavailableButtons & (1 << (int)ControllerButton.Trigger)) != 0);
+yes(TrackedControllers.UnavailableButtons(true) == presence.UnavailableButtons);
 near(presence.Grip, 0);
 near(presence.Trigger, 0);
 button(touch, "gripPressed");
 button(touch, "triggerPressed");
 Time.frameCount++;
 var clicks = TrackedControllers.Read(true);
+yes((clicks.UnavailableButtons & (1 << (int)ControllerButton.Trigger)) == 0);
+yes(TrackedControllers.UnavailableButtons(true) == clicks.UnavailableButtons);
 near(clicks.Grip, 1);
 near(clicks.Trigger, 1);
 
@@ -235,7 +242,10 @@ yes(Debug.Warnings.Count == 1 && PcVrCapabilities.Report.Contains("not available
 OpenXRRuntime.Fail = false;
 XRSettings.eyeTextureWidth = 0;
 performanceTick(7);
-yes(Debug.Logs.Count == 2 && PcVrCapabilities.Report.Contains("Waiting for eye textures"));
+yes(Debug.Logs.Count == 1 && PcVrCapabilities.Report.Contains("Waiting for eye textures"));
+XRSettings.eyeTextureWidth = 2400;
+performanceTick(8);
+yes(Debug.Logs.Count == 2 && PcVrCapabilities.Report.Contains("2400 × 3028"));
 {
     // Startup problems and live VR performance features are reported on the same page.
     XRSettings.eyeTextureWidth = 2400;

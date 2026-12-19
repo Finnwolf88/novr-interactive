@@ -37,6 +37,7 @@ public class VrUiCursor : NOVRBehaviour
         get; private set;
     }
     internal bool ControllerOverMap => IsControllerPointer && _controllerPointer.OverMap;
+    internal bool ControllerTriggerCapture => IsControllerPointer && _controllerPointer.TriggerCapture;
     internal bool ControllerOverSelectable => IsControllerPointer && _controllerPointer.OverSelectable;
     private readonly ControllerUiPointer _controllerPointer = new();
     private readonly ControllerButtonGate _mouseClick = new();
@@ -51,7 +52,10 @@ public class VrUiCursor : NOVRBehaviour
     private Native.NativeVrUiRoot? _nativeMenu;
     private string? _reportedPointerState;
     private float _nextPointerReport;
-    public Vector3 CursorPosition => _cursor != null ? _cursor.transform.position : Vector3.zero;
+    // Map icon click handlers query the position during dispatch, before the
+    // rendered cursor has moved to this frame's laser hit.
+    public Vector3 CursorPosition => IsControllerPointer ? _controllerPointer.HitPosition :
+        _cursor != null ? _cursor.transform.position : Vector3.zero;
 
     protected override void Awake()
     {
@@ -130,7 +134,7 @@ public class VrUiCursor : NOVRBehaviour
         var camera = UiCamera;
         if (_cursor != null && camera != null)
         {
-            Vector3 viewportPoint = camera.WorldToViewportPoint(_cursor.transform.position, Camera.MonoOrStereoscopicEye.Mono);
+            Vector3 viewportPoint = camera.WorldToViewportPoint(CursorPosition, Camera.MonoOrStereoscopicEye.Mono);
             float screenX = Mathf.Clamp(viewportPoint.x * Screen.width, 0f, Screen.width);
             float screenY = Mathf.Clamp(viewportPoint.y * Screen.height, 0f, Screen.height);
             return new Vector2(screenX, screenY);
@@ -190,7 +194,11 @@ public class VrUiCursor : NOVRBehaviour
             _nativeMenu = transform.parent.GetComponentInChildren<Native.NativeVrUiRoot>(true);
         // The native menu owns its own visibility. A stale desktop cursor flag
         // after a loading-scene transition must not disable its tracked pointer.
-        if (camera == null || (!IsRealCursorVisible() && _nativeMenu?.IsVisible != true && !WristMenu.IsOpen))
+        // The game can keep a locked desktop cursor through a map transition.
+        // Only bypass that flag for a live full map, never a loading canvas.
+        var fullMap = DynamicMap.mapMaximized && CursorManager.GetFlag(CursorFlags.Map) &&
+            !CursorManager.GetFlag(CursorFlags.Loading) && SceneSingleton<DynamicMap>.i != null;
+        if (camera == null || (!IsRealCursorVisible() && _nativeMenu?.IsVisible != true && !WristMenu.IsOpen && !fullMap))
         {
             ReportPointerState(camera == null ? "hidden: no UI camera" : "hidden: no interactive UI");
             HidePointer();
@@ -221,9 +229,10 @@ public class VrUiCursor : NOVRBehaviour
         var mouseInput = mouseMoved || mouseScrolled || _mouseClick.Pressed || _mouseRight.Pressed || _mouseMiddle.Pressed;
         var mouseCapture = _mouseClick.Held || _mouseClick.Released || _mouseRight.Held || _mouseRight.Released ||
                            _mouseMiddle.Held || _mouseMiddle.Released;
-        var controllerAvailable = _controllerPointer.Prepare(camera, OpenXRUtility.IsSessionFocused);
+        var controllerAvailable = _controllerPointer.Prepare(camera, OpenXRUtility.IsSessionFocused,
+            _pointerOwnership.Owner == UiPointerOwner.Mouse && mouseCapture);
         var owner = _pointerOwnership.Update(mouseAvailable, mouseInput, mouseCapture,
-            controllerAvailable, _controllerPointer.InputPressed, _controllerPointer.Capturing);
+            controllerAvailable, _controllerPointer.InputPressed, _controllerPointer.Capturing, Time.unscaledTime);
         if (owner == UiPointerOwner.None)
         {
             ReportPointerState("hidden: no available input");
@@ -241,7 +250,6 @@ public class VrUiCursor : NOVRBehaviour
         if (IsControllerPointer)
         {
             _controllerPointer.Dispatch(camera);
-            ReportPointerState("controller pointer active");
             // A mouse press rejected during controller capture is consumed,
             // not queued until a later movement transfers ownership.
             _mouseClick.Reset();
@@ -249,7 +257,9 @@ public class VrUiCursor : NOVRBehaviour
             _mouseMiddle.Reset();
             _cursor!.SetActive(true);
             _cursor.transform.position = _controllerPointer.HitPosition;
-            _cursor.transform.rotation = Quaternion.LookRotation(_controllerPointer.Ray.direction, camera.transform.up);
+            // Keep the marker at the exact surface hit in stereo, facing the
+            // viewer even when the controller points across the panel.
+            _cursor.transform.rotation = camera.transform.rotation;
             _cursorOverInteractive = _controllerPointer.OverInteractive;
             PrimaryHeld = _controllerPointer.Held;
             PrimaryPressed = _controllerPointer.Pressed;
@@ -257,14 +267,15 @@ public class VrUiCursor : NOVRBehaviour
             // The tracked pointer sends UGUI events at its exact surface hit. Keep the
             // separate mouse pointer off-screen to avoid duplicate hover/click events.
             InputState.Change(_virtualMouse, new MouseState { position = new Vector2(-10000, -10000) });
-            UpdateLaser(_controllerPointer.Ray.origin, _controllerPointer.HitPosition);
+            UpdateLaser(_controllerPointer.Ray.origin, _controllerPointer.HitPosition, camera);
+            ReportPointerState("controller pointer active");
         }
         else
         {
             _controllerPointer.Suspend();
             if (_laser != null)
                 _laser.enabled = false;
-            ReportPointerState("mouse pointer active");
+            ReportPointerState(controllerAvailable ? "mouse pointer active" : "mouse pointer active (controller unavailable)");
             UpdateCursorAngles();
             PrimaryHeld = _mouseClick.Held;
             PrimaryPressed = _mouseClick.Pressed;
@@ -300,7 +311,7 @@ public class VrUiCursor : NOVRBehaviour
             return;
         _reportedPointerState = state;
         _nextPointerReport = Time.unscaledTime + 2f;
-        var left = ModConfiguration.Instance.MotionControls.LeftHanded.Value;
+        var left = _controllerPointer.LeftHand;
         var hand = InputDevices.GetDeviceAtXRNode(left ? XRNode.LeftHand : XRNode.RightHand);
         hand.TryGetFeatureValue(UnityEngine.XR.CommonUsages.isTracked, out var tracked);
         hand.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trackingState, out var tracking);
@@ -308,8 +319,9 @@ public class VrUiCursor : NOVRBehaviour
         head.TryGetFeatureValue(UnityEngine.XR.CommonUsages.isTracked, out var headTracked);
         var hasPresence = head.TryGetFeatureValue(UnityEngine.XR.CommonUsages.userPresence, out var present);
         Debug.Log($"[NOVR] UI input: {state}; desktopFocused={Application.isFocused}, xrFocused={OpenXRUtility.IsSessionFocused}, cursor={Cursor.visible}/{Cursor.lockState}, nativeMenu={_nativeMenu?.IsVisible}, pointerEnabled={ModConfiguration.Instance.ControllerBindings.PointerEnabled.Value}, handValid={hand.isValid}, handTracked={tracked}/{tracking}, headTracked={headTracked}, presence={(hasPresence ? present.ToString() : "unreported")}, eventSystem={EventSystem.current != null}.");
-        if (IsControllerPointer)
-            Debug.Log($"[NOVR] UI pointer geometry: origin={_controllerPointer.Ray.origin}, target={_controllerPointer.HitPosition}, camera={UiCamera?.transform.position}, interactive={_controllerPointer.OverInteractive}.");
+        if (IsControllerPointer && _laser != null && _laser.enabled)
+            Debug.Log($"[NOVR] UI pointer: hand={(left ? "left" : "right")}, beamLayer={_laser.gameObject.layer}, " +
+                $"cameraBound={_cursorCanvas != null && _cursorCanvas.worldCamera != null}, interactive={_controllerPointer.OverInteractive}.");
     }
 
     private void HidePointer(bool cancelController = true)
@@ -333,7 +345,7 @@ public class VrUiCursor : NOVRBehaviour
         _uiBindings.Release();
     }
 
-    private void UpdateLaser(Vector3 start, Vector3 end)
+    private void UpdateLaser(Vector3 start, Vector3 end, Camera camera)
     {
         if (_laser == null)
         {
@@ -343,8 +355,7 @@ public class VrUiCursor : NOVRBehaviour
             _laser = go.AddComponent<LineRenderer>();
             _laser.useWorldSpace = true;
             _laser.positionCount = 2;
-            _laser.startWidth = 0.0015f;
-            _laser.endWidth = 0.0007f;
+            _laser.startWidth = .0016f;
             _laser.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             _laser.receiveShadows = false;
             _laserMaterial = CockpitMaterials.Opaque("NOVR menu pointer", CursorHoverColor);
@@ -353,6 +364,9 @@ public class VrUiCursor : NOVRBehaviour
             _laser.sharedMaterial = _laserMaterial;
         }
         _laser.enabled = true;
+        // The old 0.7 mm tip was subpixel at ordinary menu distances. Bound
+        // its angular width without moving the hit or the controller origin.
+        _laser.endWidth = Mathf.Clamp(Vector3.Distance(camera.transform.position, end) * .0014f, .0016f, .005f);
         _laser.SetPosition(0, start);
         _laser.SetPosition(1, end);
     }
@@ -441,6 +455,8 @@ public class VrUiCursor : NOVRBehaviour
     {
         if (_cursor != null)
         {
+            if (_cursorCanvas != null && _cursorCanvas.worldCamera != uiCaptureCamera)
+                _cursorCanvas.worldCamera = uiCaptureCamera;
             if (_cursorImage != null)
             {
                 _cursorImage.texture = _texture;
@@ -452,6 +468,7 @@ public class VrUiCursor : NOVRBehaviour
         _cursor.transform.localScale = Vector3.one * CursorCanvasScale;
         _cursorCanvas = _cursor.AddComponent<Canvas>();
         _cursorCanvas.renderMode = RenderMode.WorldSpace;
+        _cursorCanvas.worldCamera = uiCaptureCamera;
         _cursorCanvas.planeDistance = Mathf.Max(uiCaptureCamera.nearClipPlane + 0.01f, 0.11f);
         _cursorCanvas.overrideSorting = true;
         _cursorCanvas.sortingOrder = short.MaxValue;
@@ -464,10 +481,6 @@ public class VrUiCursor : NOVRBehaviour
         _cursorImage.texture = _texture;
         _cursorImage.color = CursorNormalColor;
         LayerHelper.SetLayerRecursive(_cursor.transform, LayerHelper.GetVrUiLayer());
-
-
-
-
     }
 
 
@@ -517,7 +530,7 @@ public class VrUiCursor : NOVRBehaviour
             eventSystem.RaycastAll(_mouseRaycastData, _mouseRaycastResults);
             foreach (var result in _mouseRaycastResults)
             {
-                if (result.gameObject == _cursor || result.distance < 0f)
+                if (result.gameObject == null || result.gameObject == _cursor || result.distance < 0f)
                 {
                     continue;
                 }
@@ -527,7 +540,7 @@ public class VrUiCursor : NOVRBehaviour
                     continue;
                 }
 
-                overInteractive = IsInteractiveRaycastTarget(result.gameObject);
+                overInteractive = ControllerUiPointer.Interactive(result.gameObject);
                 return true;
             }
             return false;
@@ -556,20 +569,6 @@ public class VrUiCursor : NOVRBehaviour
     private static bool TryGetPlaneDistance(Ray ray, Transform surface, out float distance)
     {
         return new Plane(surface.forward, surface.position).Raycast(ray, out distance) && distance > 0f;
-    }
-
-    private static bool IsInteractiveRaycastTarget(GameObject gameObject)
-    {
-        var selectable = gameObject.GetComponentInParent<Selectable>();
-        if (selectable != null)
-        {
-            return selectable.IsInteractable();
-        }
-
-        return ExecuteEvents.GetEventHandler<IPointerClickHandler>(gameObject) != null ||
-               ExecuteEvents.GetEventHandler<IPointerDownHandler>(gameObject) != null ||
-               ExecuteEvents.GetEventHandler<ISubmitHandler>(gameObject) != null ||
-               ExecuteEvents.GetEventHandler<IDragHandler>(gameObject) != null;
     }
 
     private void UpdateCursorAnimation()

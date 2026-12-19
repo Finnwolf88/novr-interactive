@@ -7,6 +7,8 @@ namespace UnityEngine
     }
     public readonly record struct Vector3(float x, float y, float z)
     {
+        public float sqrMagnitude => x * x + y * y + z * z;
+        public static Vector3 operator -(Vector3 a, Vector3 b) => new(a.x - b.x, a.y - b.y, a.z - b.z);
         public static Vector3 operator +(Vector3 a, Vector3 b) => new(a.x + b.x, a.y + b.y, a.z + b.z);
     }
     public readonly record struct Quaternion(float x, float y, float z, float w)
@@ -23,6 +25,11 @@ namespace UnityEngine
     public class ScriptableObject
     {
         public static ScriptableObject CreateInstance(Type type) => (ScriptableObject)Activator.CreateInstance(type)!;
+    }
+    public enum RuntimePlatform { WindowsPlayer, LinuxPlayer }
+    public static class Application
+    {
+        public static RuntimePlatform platform = RuntimePlatform.WindowsPlayer;
     }
     public static class Time
     {
@@ -155,7 +162,8 @@ namespace UnityEngine.XR
     {
         public static readonly InputFeatureUsage<bool> isTracked = new("isTracked"), userPresence = new("userPresence"),
             gripButton = new("gripButton"), triggerButton = new("triggerButton"), primary2DAxisClick = new("primary2DAxisClick"),
-            primaryButton = new("primaryButton"), secondaryButton = new("secondaryButton"), menuButton = new("menuButton");
+            primaryButton = new("primaryButton"), secondaryButton = new("secondaryButton"), menuButton = new("menuButton"),
+            primary2DAxisTouch = new("Primary2DAxisTouch"), primaryTouch = new("PrimaryTouch"), secondaryTouch = new("SecondaryTouch");
         public static readonly InputFeatureUsage<float> grip = new("grip"), trigger = new("trigger");
         public static readonly InputFeatureUsage<InputTrackingState> trackingState = new("trackingState");
         public static readonly InputFeatureUsage<UnityEngine.Vector3> devicePosition = new("devicePosition");
@@ -283,6 +291,7 @@ namespace NOVR
 {
     internal static class NOVRHeadsetData
     {
+        public static bool HasFullPose = true;
         public static UnityEngine.Vector3 TranslationAnchor, TranslationCalibrationOffset;
         public static UnityEngine.Quaternion RotationCalibrationOffset = UnityEngine.Quaternion.identity;
         public static UnityEngine.Vector3 MapTrackingPosition(UnityEngine.Vector3 p) => p + TranslationCalibrationOffset;

@@ -138,12 +138,13 @@ namespace UnityEngine.Rendering
     internal static class RenderPipelineManager
     {
         internal static event Action<ScriptableRenderContext, UnityEngine.Camera>? beginCameraRendering, endCameraRendering;
-        internal static event Action<ScriptableRenderContext, UnityEngine.Camera[]>? endFrameRendering;
+        internal static event Action<ScriptableRenderContext, List<UnityEngine.Camera>>? endContextRendering;
         internal static int Subscriptions => (beginCameraRendering?.GetInvocationList().Length ?? 0)
-            + (endCameraRendering?.GetInvocationList().Length ?? 0) + (endFrameRendering?.GetInvocationList().Length ?? 0);
+            + (endCameraRendering?.GetInvocationList().Length ?? 0) + (endContextRendering?.GetInvocationList().Length ?? 0);
         internal static void Begin(UnityEngine.Camera camera) => beginCameraRendering?.Invoke(default, camera);
         internal static void End(UnityEngine.Camera camera) => endCameraRendering?.Invoke(default, camera);
-        internal static void EndFrame() => endFrameRendering?.Invoke(default, Array.Empty<UnityEngine.Camera>());
+        private static readonly List<UnityEngine.Camera> Cameras = new();
+        internal static void EndContext() => endContextRendering?.Invoke(default, Cameras);
     }
 }
 

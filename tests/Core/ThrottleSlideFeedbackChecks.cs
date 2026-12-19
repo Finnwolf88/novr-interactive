@@ -6,6 +6,58 @@ internal static class ThrottleSlideFeedbackChecks
 
     internal static void Run(Action<string, Action> check, Action<bool> truth)
     {
+        check("Each MIL crossing gives one cue without chattering on either edge of the shelf", () =>
+        {
+            var feedback = new ThrottleDetentFeedback();
+            var time = 0f;
+            ThrottleCue Sample(float throttle) => feedback.Update(true, throttle, .8f, time += .2f);
+            truth(Sample(.5f) == ThrottleCue.None);
+            truth(Sample(.8f) == ThrottleCue.Military);
+            for (var i = 0; i < 20; i++)
+            {
+                truth(Sample(.8f) == ThrottleCue.None);
+                truth(Sample(i % 2 == 0 ? .79f : .81f) == ThrottleCue.None);
+            }
+            truth(Sample(.9f) == ThrottleCue.None);
+            truth(Sample(.8f) == ThrottleCue.Military);
+            truth(Sample(.5f) == ThrottleCue.None);
+            truth(Sample(.9f) == ThrottleCue.Military);
+            truth(Sample(.6f) == ThrottleCue.Military);
+        });
+        check("Idle and full power rearm only after real withdrawal, with no false MIL cue leaving full", () =>
+        {
+            foreach (var mil in new[] { .8f, 1f })
+            {
+                var feedback = new ThrottleDetentFeedback();
+                var time = 0f;
+                ThrottleCue Sample(float value) => feedback.Update(true, value, mil, time += .2f);
+                truth(Sample(.5f) == ThrottleCue.None);
+                truth(Sample(1) == ThrottleCue.EndStop);
+                for (var i = 0; i < 30; i++)
+                    truth(Sample(i % 2 == 0 ? .99f : 1) == ThrottleCue.None);
+                truth(Sample(.95f) == ThrottleCue.None && Sample(1) == ThrottleCue.EndStop);
+                truth(Sample(0) == ThrottleCue.EndStop);
+                for (var i = 0; i < 30; i++)
+                    truth(Sample(i % 2 == 0 ? .01f : 0) == ThrottleCue.None);
+                truth(Sample(.05f) == ThrottleCue.None && Sample(0) == ThrottleCue.EndStop);
+                truth(Sample(.8f) == (mil == 1 ? ThrottleCue.None : ThrottleCue.Military));
+            }
+        });
+        check("Grabs, tracking gaps, time jumps and repeated same-frame updates cannot queue detents", () =>
+        {
+            var feedback = new ThrottleDetentFeedback();
+            truth(feedback.Update(true, .8f, .8f, 1) == ThrottleCue.None);
+            truth(feedback.Update(true, .7f, .8f, 2) == ThrottleCue.None);
+            truth(feedback.Update(true, .8f, .8f, 3) == ThrottleCue.Military);
+            truth(feedback.Update(true, 1, .8f, 3) == ThrottleCue.None);
+            truth(feedback.Update(true, 1, .8f, 4) == ThrottleCue.None);
+            truth(feedback.Update(false, 1, .8f, 4) == ThrottleCue.None);
+            truth(feedback.Update(true, 0, .8f, 5) == ThrottleCue.None);
+            truth(feedback.Update(true, float.NaN, .8f, 6) == ThrottleCue.None);
+            truth(feedback.Update(true, 1, .8f, 7) == ThrottleCue.None);
+            truth(feedback.Update(true, 0, .8f, 1) == ThrottleCue.None);
+            truth(feedback.Update(true, 1, 1, 2) == ThrottleCue.None);
+        });
         check("Sliding the throttle ticks lightly every few percent, the same at any refresh rate or speed", () =>
         {
             foreach (var rate in Rates)

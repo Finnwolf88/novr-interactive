@@ -147,7 +147,9 @@ internal sealed class CockpitWidgetAppearanceEditor : IDisposable
 
     internal void SetState(bool editing, bool visible, float background, float presentationAlpha = 1, float textScale = 1)
     {
-        if (_disposed)
+        // In flight all three controls are inactive. Closing and resetting
+        // every touch gate again on every before-render callback is redundant.
+        if (_disposed || !editing && !_editing)
             return;
         _editing = editing;
         // Hidden widgets still expose their editor while layout mode is active.
@@ -411,7 +413,7 @@ internal sealed class CockpitWidgetAppearanceEditor : IDisposable
         rect.sizeDelta = size;
         go.layer = parent.gameObject.layer;
         var text = go.GetComponent<Text>();
-        text.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         text.text = value;
         text.fontSize = fontSize;
         text.alignment = TextAnchor.MiddleCenter;

@@ -1,10 +1,35 @@
 namespace UnityEngine
 {
-    public readonly record struct Vector3(float x, float y, float z);
-    public readonly record struct Quaternion(float x, float y, float z, float w);
+    public sealed class Camera
+    {
+        public readonly Transform transform = new();
+    }
+    public struct Matrix4x4
+    {
+        public float m00, m11, m02, m12;
+        public Vector3 MultiplyVector(Vector3 v) => new(v.x, v.y, -v.z);
+    }
+    public static class Debug
+    {
+        internal static readonly List<string> Warnings = new();
+        public static void LogWarning(string warning) => Warnings.Add(warning);
+    }
     public static class Time
     {
         public static int frameCount;
+    }
+}
+namespace NOVR
+{
+    internal sealed class ModConfiguration
+    {
+        internal static readonly ModConfiguration Instance = new();
+        internal readonly GazeOptions FixedFoveation = new();
+        internal sealed class GazeOptions
+        {
+            internal readonly Toggle UseEyeTracking = new();
+            internal sealed class Toggle { internal bool Value; }
+        }
     }
 }
 namespace UnityEngine.XR
@@ -102,9 +127,11 @@ namespace UnityEngine.XR.OpenXR.Features.Interactions
     {
         public GazeValue Value;
         public int Reads;
+        public bool DisconnectDuringRead;
         public GazeValue ReadValue()
         {
             Reads++;
+            if (DisconnectDuringRead) throw new InvalidOperationException("Simulated device disconnect");
             return Value;
         }
     }

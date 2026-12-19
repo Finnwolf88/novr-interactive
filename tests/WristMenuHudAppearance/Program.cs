@@ -8,7 +8,7 @@ var menu = new WristMenu();
 menu.Build();
 menu.Appearance();
 Check(menu.ButtonsHavePageParents, "Each extracted page builder attaches its buttons to its explicit page");
-Check(menu.ScalarPage("Backplate opacity") == "HUD WIDGET" && menu.ScalarPage("Pitch") == "WIDGET ANGLE",
+Check(menu.ScalarPage("Backplate opacity") == "Cockpit panels" && menu.ScalarPage("Pitch") == "WIDGET ANGLE",
     "Appearance and angle sliders retain their own page after all later pages have been built");
 Check(menu.Backplate.minValue == 0 && menu.Backplate.maxValue == 100 && !menu.Backplate.wholeNumbers,
     "Backplate slider spans clear through solid without rounding saved values during initialization");
@@ -18,13 +18,13 @@ for (var i = 0; i < HudWidgetProfiles.Ids.Length; i++)
 {
     var id = HudWidgetProfiles.Ids[i];
     menu.Appearance();
-    menu.Click("WIDGET APPEARANCE", id);
+    menu.Click("Cockpit panels", HudWidgetProfiles.Label(id));
     menu.Refresh();
     var writes = manager.AppearanceSaves;
     Check(menu.Backplate.value == 0 && manager.AppearanceSaves == writes, "Selection only reads saved backplate: " + id);
     menu.Backplate.value = (i + 1) * 10;
     Check(Near(manager.GetPose(id).Background, (i + 1) * .1f), "Slider changes selected backplate: " + id);
-    Check(manager.GetPose(id).Opacity == 1 && manager.GetPose(id).Scale == 1 && manager.GetPose(id).Visible,
+    Check(manager.GetPose(id).Opacity == 1 && manager.GetPose(id).Scale == 1 && manager.GetPose(id).Visible == (id != "weapons"),
         "Slider leaves readouts, size and visibility unchanged: " + id);
 }
 for (var i = 0; i < HudWidgetProfiles.Ids.Length; i++)
@@ -32,13 +32,13 @@ for (var i = 0; i < HudWidgetProfiles.Ids.Length; i++)
     var id = HudWidgetProfiles.Ids[i];
     var writes = manager.AppearanceSaves;
     menu.Appearance();
-    menu.Click("WIDGET APPEARANCE", id);
+    menu.Click("Cockpit panels", HudWidgetProfiles.Label(id));
     menu.Refresh();
     Check(Near(menu.Backplate.value, (i + 1) * 10) && manager.AppearanceSaves == writes,
         "Each widget retains its own value without selection writes: " + id);
 }
 menu.Appearance();
-menu.Click("WIDGET APPEARANCE", "weapons");
+menu.Click("Cockpit panels", "Weapons");
 menu.Refresh();
 menu.Backplate.value = 100;
 Check(manager.GetPose("weapons").Background == 1 && menu.BackplateLabel.text == "100%", "Solid endpoint and readout");
@@ -69,22 +69,22 @@ Check(!menu.Buttons.Keys.Any(k => k.text == "Less background" || k.text == "More
 manager.Finish(false);
 menu.Refresh();
 var begins = manager.Begins;
-Check(!menu.Enabled("HUD WIDGET", "Angle"), "Angle page is disabled outside layout preview");
-menu.Click("HUD WIDGET", "Angle");
-Check(menu.ActivePage == "HUD WIDGET" && manager.Begins == begins, "Angle does not silently start layout editing");
+Check(!menu.Enabled("Cockpit panels", "Angle"), "Angle page is disabled outside layout preview");
+menu.Click("Cockpit panels", "Angle");
+Check(menu.ActivePage == "Cockpit panels" && manager.Begins == begins, "Angle does not silently start layout editing");
 menu.ForceNudge("Pitch", 5);
 menu.ForceCallback("WIDGET ANGLE", "Face forward");
 Check(manager.AngleWrites == 0, "Late angle callbacks cannot mutate a saved layout outside preview");
 manager.Begin();
 menu.Refresh();
-menu.Click("HUD WIDGET", "Angle");
+menu.Click("Cockpit panels", "Angle");
 Check(menu.ActivePage == "WIDGET ANGLE" && menu.Scalar("Pitch").interactable, "Angle page is available during layout editing");
 foreach (var id in HudWidgetProfiles.Ids)
 {
     menu.Appearance();
-    menu.Click("WIDGET APPEARANCE", id);
+    menu.Click("Cockpit panels", HudWidgetProfiles.Label(id));
     menu.Refresh();
-    menu.Click("HUD WIDGET", "Angle");
+    menu.Click("Cockpit panels", "Angle");
     var original = manager.GetPose(id);
     var appearanceWrites = manager.AppearanceSaves;
     menu.Nudge("Pitch", 5);
@@ -131,11 +131,12 @@ menu.Nudge("Yaw", 5);
 menu.Click("LAYOUT", "Save FS-20 Revoker\nSlot 1");
 Check(!CockpitHudWidgets.Editing && manager.GetPose(manager.SelectedId).Euler.y == 5, "Angle controls use the same layout save callback");
 menu.Appearance();
-menu.Click("WIDGET APPEARANCE", "weapons");
+menu.Click("Cockpit panels", "Weapons");
 menu.Refresh();
 Check(manager.AppearanceFocus == "weapons", "Widget detail requests temporary dimming of surrounding widgets");
-menu.Appearance();
+menu.Profiles();
 Check(manager.AppearanceFocus == null, "Leaving widget detail clears temporary focus");
+PanelTabChecks.Run(Check);
 checks += InlineAppearanceChecks.Run();
 checks += AircraftSlotUiChecks.Run();
 NavigationChecks.Run(Check);

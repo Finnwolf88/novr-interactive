@@ -19,7 +19,11 @@ internal sealed partial class FixedFoveationRuntime
         if (interval > 0 && interval < 250)
             _frameMs = _frameMs < 0 ? interval : Mathf.Lerp(_frameMs, interval, .05f);
         Displays.Clear();
+#if NOVR_UNITY6
+        SubsystemManager.GetSubsystems(Displays);
+#else
         SubsystemManager.GetInstances(Displays);
+#endif
         foreach (var display in Displays)
         {
             // Unity reports seconds; ignore runtimes that return nothing useful.

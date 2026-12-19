@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading.Tasks;
 using NOVR.MotionControls;
 using NOVR.VrCamera;
+using NOVR.VrUi.HarmonyPatches;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.XR;
@@ -14,7 +15,8 @@ namespace NOVR.VrUi.Controllers;
 // and on the full-screen map, with labels saying what their buttons do on
 // that screen. The geometry is the model SteamVR installs for
 // that controller, read from the player's disk and placed on the tracked grip
-// pose; without it nothing is drawn and the menus behave as before.
+// pose. A generic grip appears immediately while the file loads or if the
+// runtime has no matching model.
 internal sealed class MenuControllerModels : MonoBehaviour
 {
     private const float CanvasScale = .0005f, LabelWidth = 200f, LineHeight = 16f, LabelPadding = 10f, LabelGap = 24f;
@@ -47,8 +49,8 @@ internal sealed class MenuControllerModels : MonoBehaviour
         internal Texture2D? Texture;
         internal Material? Material;
         internal RenderModelInfo? Info;
-        internal (ControllerHintContext context, bool pointer, int bindings, bool frame, bool stickLeft) LabelKey;
-        internal bool Shown, LabelsShown;
+        internal (ControllerHintContext context, bool pointer, bool frame, ControllerButton close, ControllerButton cancel, bool order, bool primary) LabelKey;
+        internal bool Shown, LabelsShown, FallbackFailed;
         // The buttons' own meshes, and the lines from the labels to them.
         internal Dictionary<string, ControllerPartShape>? Shapes;
         internal ControllerPartShape? Whole;
@@ -100,8 +102,12 @@ internal sealed class MenuControllerModels : MonoBehaviour
             {
                 // A model that cannot be shown must never take the menus with it.
                 Debug.LogWarning("[NOVR] Menu controller model unavailable: " + e.Message);
-                Release(_hands[side]);
-                _hands[side].Name = "failed";
+                var hand = _hands[side];
+                var failedName = hand.Name;
+                bool fallback = hand.Info == null;
+                Release(hand);
+                hand.Name = failedName;
+                hand.FallbackFailed = fallback;
             }
         }
     }
@@ -117,12 +123,12 @@ internal sealed class MenuControllerModels : MonoBehaviour
             // The models stay loaded through a mission: the map brings them
             // back at any time, and loading one again costs a visible hitch.
             // Switching the feature off gives the textures back.
-            if (hand.Root != null && !ModConfiguration.Instance.MenuControllerModels.Value)
+            if (!ModConfiguration.Instance.MenuControllerModels.Value && (hand.Root != null || hand.FallbackFailed))
                 Release(hand);
             return;
         }
         var name = SteamVrRenderModels.ModelName(TrackedControllers.ModelFamily(left), left);
-        if (name != hand.Name && hand.Name != "failed")
+        if (name != hand.Name)
         {
             Release(hand);
             hand.Name = name;
@@ -137,15 +143,22 @@ internal sealed class MenuControllerModels : MonoBehaviour
             var task = hand.Loading;
             hand.Loading = null;
             if (task.Status == TaskStatus.RanToCompletion && task.Result != null)
+            {
+                Release(hand);
+                hand.Name = name;
                 Create(hand, task.Result, left, sample.NativeFrame);
+            }
             else
-                Debug.Log($"[NOVR] No SteamVR model for '{hand.Name}'; menus show no controller for that hand." +
+                Debug.Log($"[NOVR] No SteamVR model for '{hand.Name}'. Using the built-in tracked grip." +
                     (task.Exception != null ? " " + task.Exception.GetBaseException().Message : ""));
         }
         if (hand.Root == null)
-            return;
+        {
+            if (hand.FallbackFailed) return;
+            CreateGrip(hand, left);
+        }
         var trackingRoot = camera!.transform.parent;
-        if (hand.Root.transform.parent != trackingRoot)
+        if (hand.Root!.transform.parent != trackingRoot)
             hand.Root.transform.SetParent(trackingRoot, false);
         hand.Root.transform.localPosition = sample.Position;
         hand.Root.transform.localRotation = sample.Rotation;
@@ -322,6 +335,41 @@ internal sealed class MenuControllerModels : MonoBehaviour
         return mesh;
     }
 
+    private void CreateGrip(Hand hand, bool left)
+    {
+        var grip = new ControllerGripMesh(left);
+        var vertices = new Vector3[grip.Points.Count];
+        for (var i = 0; i < vertices.Length; i++)
+        {
+            var (x, y, z) = grip.Points[i];
+            vertices[i] = new Vector3(x, y, z);
+        }
+        hand.Mesh = new Mesh { name = "NOVR tracked grip", vertices = vertices, subMeshCount = 2 };
+        hand.Mesh.SetTriangles(grip.Shell, 0);
+        hand.Mesh.SetTriangles(grip.Trim, 1);
+        hand.Mesh.RecalculateNormals();
+        hand.Mesh.RecalculateBounds();
+        hand.Material = CockpitMaterials.Opaque("NOVR grip", left
+            ? new Color(.12f, .68f, .92f, 1f) : new Color(.94f, .47f, .14f, 1f));
+        var renderer = CreateRoot(hand, left);
+        renderer.sharedMaterials = new[] { hand.Material, White() };
+        if (hand.Name == null)
+            Debug.Log("[NOVR] Using built-in tracked grip for the " + (left ? "left" : "right") + " hand.");
+    }
+
+    private static MeshRenderer CreateRoot(Hand hand, bool left)
+    {
+        var root = new GameObject("NOVR Menu Controller " + (left ? "Left" : "Right"), typeof(MeshFilter), typeof(MeshRenderer));
+        hand.Root = root;
+        root.SetActive(false);
+        root.layer = (int)LayerHelper.GetVrUiLayer();
+        root.GetComponent<MeshFilter>().sharedMesh = hand.Mesh;
+        var renderer = root.GetComponent<MeshRenderer>();
+        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+        return renderer;
+    }
+
     private void Create(Hand hand, LoadedModel model, bool left, bool frame)
     {
         hand.Info = model.Info;
@@ -330,13 +378,8 @@ internal sealed class MenuControllerModels : MonoBehaviour
         hand.Mesh = BuildMesh(model);
         hand.Texture = BuildTexture(model);
         hand.Material = BuildMaterial(hand.Texture);
-        var root = new GameObject("NOVR Menu Controller " + (left ? "Left" : "Right"), typeof(MeshFilter), typeof(MeshRenderer));
-        root.layer = (int)LayerHelper.GetVrUiLayer();
-        root.GetComponent<MeshFilter>().sharedMesh = hand.Mesh;
-        var renderer = root.GetComponent<MeshRenderer>();
-        renderer.sharedMaterial = hand.Material;
-        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        renderer.receiveShadows = false;
+        CreateRoot(hand, left).sharedMaterial = hand.Material;
+        var root = hand.Root!;
         foreach (var pair in model.Shapes)
         {
             if (!ControllerCallouts.Pressable(pair.Key, frame, left))
@@ -354,10 +397,20 @@ internal sealed class MenuControllerModels : MonoBehaviour
             highlight.enabled = false;
             hand.Pressed.Add((pair.Key, highlight));
         }
-        root.SetActive(false);
-        hand.Root = root;
         hand.LabelKey = default;
         Debug.Log($"[NOVR] Menu controller model '{model.Name}': {hand.Mesh.vertexCount} vertices, texture {(hand.Texture != null ? hand.Texture.width + "x" + hand.Texture.height : "none")}, {model.Shapes.Count} button shapes.");
+    }
+
+    internal static MapShortcuts MapHints(bool left, bool frame)
+    {
+        var config = ModConfiguration.Instance;
+        var bindings = config.ControllerBindings;
+        var close = ControllerActions.MapAccessAvailable && !bindings.IsSuppressed(ControllerActionId.Map)
+            ? bindings.Get(ControllerActionId.Map) : default;
+        var cancel = ControllerActions.MapCancelAvailable ? bindings.Get(ControllerActionId.MapCancel) : default;
+        var order = ControllerActions.MapAccessAvailable && bindings.PointerEnabled.Value &&
+            ControllerMapPatch.CanCommand(SceneSingleton<DynamicMap>.i);
+        return new MapShortcuts(left, frame, config.MotionControls.LeftHanded.Value, close, cancel, order, bindings.AllowPrimaryOrder);
     }
 
     private void UpdateLabels(Hand hand, bool left, bool frame, ControllerHintContext context, Camera camera, VrUiCursor? cursor)
@@ -375,11 +428,8 @@ internal sealed class MenuControllerModels : MonoBehaviour
         var position = offset - normal * .03f;
         var rotation = Quaternion.LookRotation(-normal, forward);
         var pointerHand = cursor != null && cursor.PointerHandLeft == left;
-        var bindings = settings.ControllerBindings;
-        var stickLeft = settings.MotionControls.LeftHanded.Value;
-        // Only the map's labels depend on the bindings and the handedness.
-        var map = context == ControllerHintContext.Map;
-        var key = (context, pointerHand, map ? bindings.ChangeVersion : 0, frame, map && stickLeft);
+        var hints = context == ControllerHintContext.Map ? MapHints(left, frame) : default;
+        var key = (context, pointerHand, frame, hints.Close, hints.Cancel, hints.CanOrder, hints.PrimaryOrder);
         if (hand.Labels == null || hand.LabelKey != key)
         {
             if (hand.Labels != null)
@@ -387,7 +437,7 @@ internal sealed class MenuControllerModels : MonoBehaviour
             if (hand.Leaders != null)
                 Destroy(hand.Leaders);
             hand.LabelKey = key;
-            hand.Labels = BuildLabels(hand, left, context, pointerHand, frame, stickLeft, bindings.Get, position, rotation);
+            hand.Labels = BuildLabels(hand, left, context, pointerHand, frame, hints, position, rotation);
             hand.LabelCanvas = hand.Labels.GetComponent<Canvas>();
         }
         var labels = hand.Labels.transform;
@@ -402,8 +452,8 @@ internal sealed class MenuControllerModels : MonoBehaviour
             hand.LabelCanvas.worldCamera = camera;
     }
 
-    private GameObject BuildLabels(Hand hand, bool left, ControllerHintContext context, bool pointerHand, bool frame, bool stickLeft,
-        Func<ControllerActionId, ControllerActionBinding> get, Vector3 position, Quaternion rotation)
+    private GameObject BuildLabels(Hand hand, bool left, ControllerHintContext context, bool pointerHand, bool frame,
+        MapShortcuts hints, Vector3 position, Quaternion rotation)
     {
         var view = new GameObject("NOVR Controller Labels", typeof(RectTransform), typeof(Canvas));
         view.transform.SetParent(hand.Root!.transform, false);
@@ -418,7 +468,7 @@ internal sealed class MenuControllerModels : MonoBehaviour
         var names = new List<string>();
         foreach (var part in hand.Info!.Parts)
             names.Add(part.Name);
-        var callouts = ControllerCallouts.Build(names, context, left, pointerHand, frame, stickLeft, get);
+        var callouts = ControllerCallouts.Build(names, context, left, pointerHand, frame, hints);
         var tallest = 0;
         foreach (var callout in callouts)
             tallest = Mathf.Max(tallest, ControllerCallouts.Lines(callout));
@@ -543,7 +593,7 @@ internal sealed class MenuControllerModels : MonoBehaviour
         label.transform.SetParent(box.transform, false);
         label.layer = layer;
         var text = label.GetComponent<Text>();
-        text.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         text.fontSize = 13;
         text.supportRichText = true;
         text.text = "<b>" + callout.Title + "</b>\n" + callout.Detail;
@@ -561,7 +611,10 @@ internal sealed class MenuControllerModels : MonoBehaviour
         if (hand.Labels != null)
             Destroy(hand.Labels);
         if (hand.Root != null)
+        {
+            hand.Root.SetActive(false);
             Destroy(hand.Root);
+        }
         if (hand.Mesh != null)
             Destroy(hand.Mesh);
         if (hand.Texture != null)
@@ -575,6 +628,7 @@ internal sealed class MenuControllerModels : MonoBehaviour
         hand.Info = null;
         hand.Loading = null;
         hand.Name = null;
+        hand.FallbackFailed = false;
         hand.LabelKey = default;
         hand.LabelCanvas = null;
         hand.Shown = hand.LabelsShown = false;

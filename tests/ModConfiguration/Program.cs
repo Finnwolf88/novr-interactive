@@ -42,6 +42,9 @@ Check(!first.VrGameAntialiasing.Value && !first.FixedFoveation.FullRateFoliage.V
     "Costly game SMAA and full-rate foliage are opt-in.");
 Check(first.FixedFoveation.RequestedLevel == FixedFoveationLevel.Off,
     "New configurations leave experimental fixed foveated rendering off.");
+var centerRange = firstFile.Descriptions[("VR Performance", "Fixed Foveation Center Scale")].AcceptableValues as AcceptableValueRange<float>;
+Check(first.FixedFoveation.RequestedCenterScale == 1f && centerRange is { Minimum: .6f, Maximum: 1.4f },
+    "Fixed foveation starts at the preset's native size and declares the menu's 60–140% range.");
 Check(!first.FixedFoveation.UseEyeTracking.Value,
     "Optional eye-tracked foveation is disabled for new configurations.");
 
@@ -50,12 +53,16 @@ Check(first.ImageQuality.DitherGradients.Value && first.ImageQuality.RemoveResti
     "The four low-cost image options are on for new configurations.");
 Check(firstFile.BoundKeys.Count(key => key is "Dither Gradients" or "Remove Resting Vignette" or "Filter Cockpit Screens" or "Smooth Cockpit Map") == 4,
     "Each image option is its own setting.");
-Check(first.ShareEyeShadows.Value && first.HalfRateCockpitScreens.Value,
-    "Shared eye shadows and half-rate cockpit screens are enabled by default for new configurations.");
-Check(firstFile.BoundKeys.Count(key => key is "Share Shadows Between Eyes" or "Share Shadows Default Applied" or "Half-Rate Cockpit Screens") == 3,
-    "VR performance defaults and the one-time shadow migration flag are bound.");
+Check(!first.ShareEyeShadows.Value && !first.HalfRateCockpitScreens.Value && !first.HideDistantCloudsInVr.Value,
+    "New settings preserve the native shadow, instrument and weather behavior.");
+Check(firstFile.BoundKeys.Count(key => key is "Share Shadows Between Eyes" or "Half-Rate Cockpit Screens (0.35)") == 2,
+    "The preview binds an independent cadence preference and keeps the shadow preference.");
 Check(first.SeatClearanceEnabled.Value, "Head clearance is enabled by default for new settings.");
+Check(!first.SeatedSetupComplete.Value, "A new pilot gets the seated setup hint.");
 Check(first.MotionControls.Enabled.Value, "Motion controls are enabled by default for new settings.");
+Check(first.MotionControls.StickAngle.Value == 15f && first.MotionControls.Deadzone.Value == .06f,
+    "New sticks use the shorter physical stop and a 0.9 degree center zone.");
+Check(first.MotionControls.StickTranslationAssist.Value, "Hand movement assists pitch and roll by default.");
 Check(first.SeatClearanceRadius.Value == .25f, "Head clearance starts at a 25 cm radius.");
 var clearanceRange = firstFile.Descriptions[("Comfort", "Head Clearance Radius")].AcceptableValues as AcceptableValueRange<float>;
 Check(clearanceRange is { Minimum: .05f, Maximum: .40f }, "The config declares the same 5–40 cm bounds used by the menu.");
@@ -75,29 +82,80 @@ foreach (var failAt in new[] { 2, firstFile.BindCount / 2, firstFile.BindCount }
 }
 
 var nextFile = new ConfigFile();
+nextFile.Seed("Comfort", "Seated Setup Complete", true);
 nextFile.Seed("Comfort", "Head Clearance", false);
 nextFile.Seed("Comfort", "Head Clearance Radius", .16f);
 nextFile.Seed("VR Performance", "Fixed Foveated Rendering", FixedFoveationLevel.Balanced);
+nextFile.Seed("VR Performance", "Fixed Foveation Center Scale", 1.24f);
 nextFile.Seed("VR Performance", "Eye Tracked Foveation", true);
-nextFile.Seed("VR Performance", "Half-Rate Cockpit Screens", false);
+nextFile.Seed("VR Performance", "Half-Rate Cockpit Screens (0.35)", true);
 nextFile.Seed("VR Image", "Remove Resting Vignette", false);
 nextFile.Seed("VR Image", "Smooth Cockpit Map", false);
 nextFile.BeforeBind = _ => Check(ReferenceEquals(first, ModConfiguration.Current), "Successful replacement publishes only after its last bind.");
 var next = new ModConfiguration(nextFile);
+Check(next.SeatedSetupComplete.Value, "A completed seated setup stays acknowledged.");
 Check(ReferenceEquals(next, ModConfiguration.Instance), "A successful replacement becomes current.");
 Check(!next.SeatClearanceEnabled.Value && next.SeatClearanceRadius.Value == .16f,
     "Saved head-clearance opt-out and custom radius survive configuration initialization.");
 Check(!next.ImageQuality.RemoveRestingVignette.Value && !next.ImageQuality.SmoothCockpitMap.Value &&
       next.ImageQuality.DitherGradients.Value && next.ImageQuality.FilterCockpitScreens.Value,
     "Image options a player switched off stay off; the others keep their defaults.");
-Check(!next.HalfRateCockpitScreens.Value && first.HalfRateCockpitScreens.Value,
-    "Saved half-rate cockpit screen opt-out survives binding without changing the previous configuration.");
+Check(next.HalfRateCockpitScreens.Value && !first.HalfRateCockpitScreens.Value,
+    "Explicit 0.35 half-rate cockpit screen opt-in survives binding without changing the previous configuration.");
 Check(next.FixedFoveation.RequestedLevel == FixedFoveationLevel.Balanced,
     "An explicit saved fixed-foveation preference survives configuration initialization.");
+Check(next.FixedFoveation.RequestedCenterScale == 1.24f && first.FixedFoveation.RequestedCenterScale == 1f,
+    "A saved center size survives full configuration binding without rounding or changing the previous profile.");
 Check(next.FixedFoveation.UseEyeTracking.Value && !first.FixedFoveation.UseEyeTracking.Value,
     "Saved eye tracking survives binding without changing the previous configuration object.");
 Check(ReferenceEquals(firstFile, first.Config), "Replacing current settings does not mutate the previous object.");
 Check(firstFile.BindCount == nextFile.BindCount, "Every settings binding is still performed.");
+var profile = new ConfigFile();
+profile.Seed("Motion Controls", "Stick Angle", 31.5f);
+profile.Seed("Motion Controls", "Stick Deadzone", .2f);
+profile.Seed("Motion Controls", "Stick Yaw Angle", 30f);
+profile.Seed("Motion Controls", "Stick Yaw Deadzone", .25f);
+profile.Seed("Motion Controls", "Pilot Sleeves", true);
+var migrated = new ModConfiguration(profile).MotionControls;
+Check(!first.MotionControls.PilotArms.Value && !migrated.PilotArms.Value && migrated.RiggedGloves.Value,
+    "Default and migrated pilots get independent gloves with no IK sleeves.");
+migrated.PilotArms.Value = true;
+Check(migrated.StickAngle.Value == 15 && migrated.Deadzone.Value == .06f &&
+      migrated.YawAngle.Value == 30 && migrated.YawDeadzone.Value == .25f,
+    "Long-throw profiles get shorter pitch and roll travel without affecting twist.");
+migrated.StickAngle.Value = 19f;
+migrated.Deadzone.Value = .1f;
+var reloaded = new ModConfiguration(profile).MotionControls;
+Check(reloaded.PilotArms.Value, "Explicit sleeve opt-in survives a restart.");
+Check(reloaded.StickAngle.Value == 19 && reloaded.Deadzone.Value == .1f,
+    "Customizing the travel after migration survives reloading.");
+var tunedProfile = new ConfigFile();
+tunedProfile.Seed("Motion Controls", "Wrist Tilt Limit", 18.5f);
+tunedProfile.Seed("Motion Controls", "Wrist Tilt Deadzone", .10f);
+tunedProfile.Seed("Motion Controls", "Stick Response", 1.75f);
+var tuned = new ModConfiguration(tunedProfile).MotionControls;
+Check(tuned.StickTranslationAssist.Value && tuned.StickAngle.Value == 18.5f && tuned.Deadzone.Value == .1f,
+    "Adding hand movement leaves the pilot's tilt range and deadzone intact.");
+Check(tuned.RollCenterSensitivity.Value == .82f && tuned.ResponseExponent.Value == 1.75f,
+    "Softer roll preserves the configured response curve.");
+tuned.RollCenterSensitivity.Value = 1f;
+tuned.StickTranslationAssist.Value = false;
+var wristOnly = new ModConfiguration(tunedProfile).MotionControls;
+Check(!wristOnly.StickTranslationAssist.Value && wristOnly.StickAngle.Value == 18.5f && wristOnly.Deadzone.Value == .1f,
+    "A saved wrist-only preference survives a restart.");
+Check(wristOnly.RollCenterSensitivity.Value == 1f && wristOnly.ResponseExponent.Value == 1.75f,
+    "A pilot can keep the original roll response without changing pitch.");
+wristOnly.ResetResponse();
+Check(wristOnly.StickTranslationAssist.Value && wristOnly.StickAngle.Value == 15f && wristOnly.Deadzone.Value == .06f &&
+      wristOnly.YawAngle.Value == 30f && wristOnly.YawDeadzone.Value == .15f &&
+      wristOnly.ResponseExponent.Value == 1.5f && wristOnly.RollCenterSensitivity.Value == .82f && wristOnly.ThrottleTravel.Value == .12f,
+    "Reset response restores hand assist and the existing response defaults.");
+var shortThrow = new ConfigFile();
+shortThrow.Seed("Motion Controls", "Stick Angle", 11f);
+shortThrow.Seed("Motion Controls", "Stick Deadzone", .08f);
+var kept = new ModConfiguration(shortThrow).MotionControls;
+Check(kept.StickAngle.Value == 11f && kept.Deadzone.Value == .08f,
+    "A legacy short-throw pilot keeps the existing fit.");
 foreach (var savedRadius in new[] { .05f, .12f, .25f, .40f })
 {
     var savedFile = new ConfigFile();
@@ -120,26 +178,18 @@ foreach (var strength in Enum.GetValues<FixedFoveationLevel>())
         Check(savedFile.BoundKeys.Count(key => key == "Fixed Foveated Rendering") == 1,
             "The original strength key remains the only persisted strength control.");
     }
-var legacyShadowFile = new ConfigFile();
-legacyShadowFile.Seed("VR Performance", "Share Shadows Between Eyes", false);
-var legacyShadow = new ModConfiguration(legacyShadowFile);
-Check(legacyShadow.ShareEyeShadows.Value,
-    "Pre-graduation false Share Shadows Between Eyes is enabled once when the migration flag is unseeded.");
-Check(legacyShadowFile.BindCount == firstFile.BindCount,
-    "Migrating shared eye shadows performs the exact same configuration bindings.");
-legacyShadow.ShareEyeShadows.Value = false;
-var optedOutShadow = new ModConfiguration(legacyShadowFile);
-Check(!optedOutShadow.ShareEyeShadows.Value,
-    "Disabling shared eye shadows after the one-time migration preserves the user's opt-out.");
-
-var seededOptOutFile = new ConfigFile();
-seededOptOutFile.Seed("VR Performance", "Share Shadows Between Eyes", false);
-seededOptOutFile.Seed("VR Performance", "Share Shadows Default Applied", true);
-var seededOptOut = new ModConfiguration(seededOptOutFile);
-Check(!seededOptOut.ShareEyeShadows.Value,
-    "Saved Share Shadows Between Eyes = false is preserved when Share Shadows Default Applied is seeded true.");
-Check(seededOptOutFile.BindCount == firstFile.BindCount,
-    "Preserving shared eye shadows opt-out keeps BindCount deterministic.");
+foreach (var savedPreference in new[] { false, true })
+{
+    var oldFile = new ConfigFile();
+    oldFile.Seed("VR Performance", "Share Shadows Between Eyes", savedPreference);
+    oldFile.Seed("VR Performance", "Half-Rate Cockpit Screens", true);
+    oldFile.Seed("VR View", "Hide Distant Cloud Banks", savedPreference);
+    var old = new ModConfiguration(oldFile);
+    Check(old.ShareEyeShadows.Value == savedPreference && old.HideDistantCloudsInVr.Value == savedPreference,
+        "Legacy opt-in and opt-out values are preserved without a default-on migration.");
+    Check(!old.HalfRateCockpitScreens.Value, "A 0.34 default cannot opt a player into reduced instrument cadence.");
+    Check(oldFile.BindCount == firstFile.BindCount, "The configuration binds a consistent set of keys.");
+}
 
 MotionControlMigrationChecks.Run(Check);
 Console.WriteLine($"PASS {checks} configuration lifecycle checks (production ModConfiguration, configuration boundary doubles).");

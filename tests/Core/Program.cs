@@ -83,59 +83,60 @@ Check("MIL shelf fits entirely inside the chosen throttle range and preserves re
             }
         }
 });
-Check("Pointer ownership changes only on a fresh button edge", () =>
+Check("Only a fresh trigger transfers the laser and the transfer never clicks", () =>
 {
     var p = new PointerHandSelection();
-    p.Update(true, 0, 0, 0, true, 0, 0, 0);
+    p.Update(true, 0, true, 0);
     True(!p.Left);
-    for (var i = 0; i < 60; i++)
-        p.Update(true, 0, 0, 0, true, 0, 0, 0);
-    True(!p.Left);
-    p.Update(true, 0, 0, 1, true, 0, 0, 0);
-    True(p.Left);
-    p.Update(true, 0, 0, 1, true, 0, 0, 2);
-    True(!p.Left);
-    p.Update(true, 0, 0, 1, true, 0, 0, 0);
-    True(!p.Left);
-    p.Update(true, 0, 0, 0, true, 0, 0, 0);
-    p.Update(true, 0, 0, 1, true, 0, 0, 0);
-    True(p.Left);
+    p.Update(true, 1, true, 0);
+    True(p.Left && p.InputPressed && !p.Trigger.Pressed && !p.Trigger.Held);
+    p.Update(true, 1, true, 0);
+    True(p.Left && !p.InputPressed && !p.Trigger.Held);
+    p.Update(true, 0, true, 0);
+    True(!p.Trigger.Released);
+    p.Update(true, 1, true, 0);
+    True(p.Left && p.Trigger.Pressed);
     p.Reset();
-    p.Update(true, 0, 0, 0, true, 0, 0, 0);
+    p.Update(true, 0, true, 0);
     True(p.Left);
 });
 Check("Pointer drag owns its release frame and consumes ignored other-hand presses", () =>
 {
     var p = new PointerHandSelection();
-    p.Update(true, 0, 0, 0, true, 0, 0, 0);
-    p.Update(true, 1, 0, 0, true, 0, 0, 0);
-    True(p.Left && p.Trigger.Pressed);
-    p.Update(true, 1, 0, 0, true, 1, 1, 1);
-    True(p.Left && p.Trigger.Held);
-    p.Update(true, 0, 0, 0, true, 1, 1, 2);
-    True(p.Left && p.Trigger.Released);
-    p.Update(true, 0, 0, 0, true, 1, 1, 2);
-    True(p.Left && !p.Trigger.Held);
-    p.Update(true, 0, 0, 0, true, 0, 0, 0);
-    p.Update(true, 0, 0, 0, true, 1, 0, 0);
+    p.Update(true, 0, true, 0);
+    p.Update(true, 0, true, 1);
     True(!p.Left && p.Trigger.Pressed);
+    p.Update(true, 1, true, 1);
+    True(!p.Left && p.Trigger.Held);
+    p.Update(true, 0, true, 1);
+    p.Update(true, 1, true, 0);
+    True(!p.Left && p.Trigger.Released);
+    p.Update(true, 1, true, 0);
+    True(!p.Left && !p.Trigger.Held);
+    p.Update(true, 0, true, 0);
+    p.Update(true, 1, true, 0);
+    True(p.Left && !p.Trigger.Pressed);
 });
 Check("Pointer tracking and focus loss require fresh input and retain the chosen hand", () =>
 {
     var p = new PointerHandSelection();
-    p.Update(true, 0, 0, 0, true, 0, 0, 0);
-    p.Update(true, 0, 1, 0, true, 0, 0, 0);
+    p.Update(true, 0, true, 0);
+    p.Update(true, 1, true, 0);
     True(p.Left);
-    p.Update(false, 0, 0, 0, true, 0, 0, 0);
+    p.Update(false, 0, true, 0);
     True(p.Left && !p.Trigger.Released);
-    p.Update(false, 0, 0, 0, true, 0, 0, 1);
-    True(!p.Left);
+    p.Update(false, 0, true, 1);
+    True(!p.Left && !p.Trigger.Pressed);
     p.Reset();
-    p.Update(true, 1, 1, 127, true, 1, 1, 127);
+    p.Update(true, 1, true, 1);
     True(!p.Left && !p.Trigger.Held && !p.Trigger.Pressed);
-    p.Update(true, 0, 0, 0, true, 0, 0, 127);
-    p.Update(true, 1, 0, 0, true, 0, 0, 127);
-    True(p.Left && p.Trigger.Pressed);
+    p.Update(true, 0, true, 0);
+    p.Update(true, 1, true, 0, blockHandoff: true);
+    p.Update(true, 1, true, 0);
+    True(!p.Left && !p.Trigger.Held);
+    p.Update(true, 0, true, 0);
+    p.Update(true, 1, true, 0);
+    True(p.Left && !p.Trigger.Pressed);
 });
 Check("Interaction cues are finite, brief, peak bounded and fade to silence", () =>
 {
@@ -556,7 +557,8 @@ Check("diagonal stick movement keeps pitch and roll directions independent", () 
     var upRight = FlightControlMath.Stick(tilt, 1, -tilt, 25, 0.06f, 1.5f);
     var downLeft = FlightControlMath.Stick(-tilt, 1, tilt, 25, 0.06f, 1.5f);
     True(upRight.pitch < 0 && upRight.roll > 0);
-    Near(upRight.pitch, -upRight.roll);
+    Near(upRight.pitch, -FlightControlMath.Axis(.5f, .06f, 1.5f));
+    True(upRight.roll < -upRight.pitch && upRight.roll > -.82f * upRight.pitch);
     Near(downLeft.pitch, -upRight.pitch);
     Near(downLeft.roll, -upRight.roll);
 });
@@ -828,7 +830,7 @@ Check("MIL detent preserves every regrab command and reaches idle/full afterburn
 
 if (args.Length == 2)
 {
-    FixedFoveationUrpContracts.Run(Check, args[1]);
+    FixedFoveationUrpContracts.Run(Check, args[0], args[1]);
 
     Check("Harmony patch targets and injected fields match the installed game", () =>
         PatchCompatibility.Verify(args[0], args[1]));

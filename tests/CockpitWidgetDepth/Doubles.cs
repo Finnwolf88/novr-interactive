@@ -205,7 +205,7 @@ namespace NOVR.VrUi.SpecialBehavior
 {
     internal static class HudWidgetProfiles
     {
-        internal static readonly string[] Ids = { "map", "weapons", "countermeasures", "power", "threats", "ew", "feed", "damage", "objectives" };
+        internal static readonly string[] Ids = { "map", "weapons", "feed" };
     }
     internal static class CockpitHudWidgets
     {

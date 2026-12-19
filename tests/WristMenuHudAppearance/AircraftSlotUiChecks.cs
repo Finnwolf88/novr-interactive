@@ -70,6 +70,8 @@ internal static class AircraftSlotUiChecks
         Check(manager.SuccessfulLoads.Count == loads && manager.ProfileSlot == loadedSlot && CockpitHudWidgets.Editing,
             "Both disabled clicks and late load callbacks preserve an active preview");
         Check(menu.ProfilesInfo.text.Contains("Loading is disabled while editing"), "Instructions explain the edit/load restriction");
+        Check(menu.Enabled("AIRCRAFT PROFILES", "Continue moving") && menu.ProfilesInfo.text.Contains("replaces"),
+            "The active preview distinguishes continuing an edit from replacing a slot");
 
         foreach (var slot in new[] { 2, 3, 1 })
         {
@@ -97,6 +99,7 @@ internal static class AircraftSlotUiChecks
         Check(menu.ProfilesInfo.text.StartsWith("SAH-46 Chicane · Slot 2"), "Profile summary follows the current aircraft and slot");
         manager.Available = false;
         menu.Refresh();
+        Check(!menu.Enabled("AIRCRAFT PROFILES", "Edit current slot"), "Editing disables alongside load and save when the cockpit is unavailable");
         for (var slot = 1; slot <= 3; slot++)
             Check(!menu.Enabled("AIRCRAFT PROFILES", menu.Cell("AIRCRAFT PROFILES", 0, slot - 1).text) &&
                 !menu.Enabled("AIRCRAFT PROFILES", menu.Cell("AIRCRAFT PROFILES", 1, slot - 1).text),

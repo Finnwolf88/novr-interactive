@@ -8,16 +8,16 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.XR;
 
-[assembly: AssemblyVersion("0.4.9.0")]
-[assembly: AssemblyFileVersion("0.4.9.0")]
-[assembly: AssemblyInformationalVersion("0.4.9.0")]
+[assembly: AssemblyVersion("0.5.0.10")]
+[assembly: AssemblyFileVersion("0.5.0.10")]
+[assembly: AssemblyInformationalVersion("0.5.0.10")]
 
 namespace NOVR;
 
 [BepInPlugin(
     "deltawing.novr",
     "NOVR Interactive",
-    "0.4.9.0")]
+    "0.5.0.10")]
 public class NOVRPlugin : BaseUnityPlugin
 {
     public static string ModFolderPath { get; private set; } = string.Empty;
@@ -105,9 +105,9 @@ public class NOVRPlugin : BaseUnityPlugin
     private void TrackingAcquired(XRNodeState obj)
     {
         // Controller tracking can return while the pilot is reaching for a control.
-        // Only headset tracking acquisition should recenter the cockpit.
+        // Acquire the seat once. A momentary tracking loss must not move it.
         if (obj.nodeType is XRNode.Head or XRNode.CenterEye)
-            NOVRHeadsetData.CalibrateTranslation();
+            NOVRHeadsetData.EnsureSeatOrigin();
     }
     private void OnDestroy() => InputTracking.trackingAcquired -= TrackingAcquired;
 }

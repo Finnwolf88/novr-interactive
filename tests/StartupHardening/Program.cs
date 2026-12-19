@@ -58,7 +58,7 @@ Check(GameHandles.FirstUnresolved(typeof(NoHandles)) == null && Counter.Initiali
     Check(StartupDiagnostics.IsSupportedGame(StartupDiagnostics.SupportedGameVersion), "The supported version matches itself");
     Check(StartupDiagnostics.IsSupportedGame(StartupDiagnostics.SupportedGameVersion + "_com.example.mod-v2.1.1_NOBUNDLES"),
         "A tag appended by another mod does not count as a different game");
-    foreach (var other in new[] { "0.34.60", "0.34", "0.35.0", "1.0.34.6", "", null, "beta" })
+    foreach (var other in new[] { "0.34.6", "0.34.60", "0.34", "0.35.0", "1.0.34.6", "", null, "beta" })
         Check(!StartupDiagnostics.IsSupportedGame(other), "Another or unreadable version is not the supported one: " + other);
     Check(StartupDiagnostics.NumericVersion("0.35.1.") == "0.35.1" && StartupDiagnostics.NumericVersion("v2") == "", "Only the leading number is compared");
 
@@ -73,7 +73,7 @@ Check(GameHandles.FirstUnresolved(typeof(NoHandles)) == null && Counter.Initiali
 
     StartupDiagnostics.CheckGame("0.35.0_tag");
     StartupDiagnostics.CheckGame("0.35.0_tag");
-    Check(StartupDiagnostics.Warnings.Count == 1 && StartupDiagnostics.Warnings[0].Contains("0.34.6") && StartupDiagnostics.Warnings[0].Contains("0.35.0") &&
+    Check(StartupDiagnostics.Warnings.Count == 1 && StartupDiagnostics.Warnings[0].Contains("Nuclear Option 0.35;") && StartupDiagnostics.Warnings[0].Contains("0.35.0") &&
           !StartupDiagnostics.Warnings[0].Contains("tag"), "A different game version is warned about once, naming both versions");
     StartupDiagnostics.CheckLayers(new[] { 29, 30 }, layer => layer == 30 ? "OtherModUi" : null);
     Check(StartupDiagnostics.Warnings.Count == 2 && StartupDiagnostics.Warnings[1].Contains("Layer 30") && StartupDiagnostics.Warnings[1].Contains("OtherModUi"),

@@ -124,7 +124,7 @@ internal static class CockpitScreenFilter
 
     private static bool TryMipmappedFormat(RenderTexture texture, GraphicsFormat format, bool created, ref bool attempted)
     {
-        if (!SystemInfo.IsFormatSupported(format, FormatUsage.Render))
+        if (!SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Render))
             return false;
         attempted = true;
         return Rebuild(texture, 1, format, true, true) && (!created || texture.IsCreated() || texture.Create());

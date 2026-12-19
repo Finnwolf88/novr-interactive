@@ -187,7 +187,7 @@ internal static class AirbaseOverlayViewPositionPatch
         var runwayVelocity = runwayUsage.Value.Runway.GetVelocity();
         var toTouchdown = touchdownPosition - aircraft.transform.position;
         var closingSpeed = toTouchdown.sqrMagnitude > Mathf.Epsilon
-            ? Vector3.Dot(aircraft.rb.velocity - runwayVelocity, toTouchdown.normalized)
+            ? Vector3.Dot(aircraft.rb.linearVelocity - runwayVelocity, toTouchdown.normalized)
             : 0.0f;
         if (!IsFinite(distanceToTouchdown) || !IsFinite(closingSpeed) || closingSpeed <= 0.0f)
         {

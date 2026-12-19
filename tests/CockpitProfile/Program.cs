@@ -25,6 +25,53 @@ var seat = new Vector3(.08f, .10f, -.04f);
 var stick = new Vector3(.31f, -.27f, .43f);
 var throttle = new Vector3(-.29f, -.34f, .38f);
 
+{
+    var timer = new SeatCenterCountdown();
+    timer.Start(10f);
+    Yes(!timer.Tick(11.99f, true));
+    Yes(!timer.Tick(12f, false) && timer.Waiting);
+    Yes(!timer.Tick(20f, true) && !timer.Waiting && timer.Remaining == SeatCenterCountdown.Duration);
+    Yes(!timer.Tick(21.99f, true));
+    Yes(timer.Tick(22f, true));
+    timer.Start(23f);
+    Yes(!timer.Tick(23.5f, true) && timer.Remaining == 1.5f);
+    Console.WriteLine("PASS recenter requires a complete tracked countdown after a focus or tracking interruption");
+}
+
+foreach (var left in new[] { false, true })
+{
+    var profiles = Start(left);
+    const string id = "SmallFighter1";
+    var stale = id + (left ? ":left" : ":right");
+    Entry(stale, "Seat Offset", new Vector3(-.4f, -.4f, -.4f));
+    Entry(stale, "Stick Position", Vector3.zero);
+    Entry(stale, "Throttle Position", Vector3.zero);
+    Entry(id, "Seat Offset", seat);
+    Entry(id, "Stick Position", stick);
+    Entry(id, "Throttle Position", throttle);
+    profiles.Refresh();
+    Near(CockpitProfiles.SeatOffset, seat);
+    Near(CockpitProfiles.StickPosition, stick);
+    Near(CockpitProfiles.ThrottlePosition, throttle);
+    Yes(Read(id, "Cockpit Anchored Handles Applied", false));
+    Yes(Read(id, "Shared Handedness Layout Applied", false));
+    profiles.MoveSeat(new Vector3(float.NaN, 1, 1));
+    Near(CockpitProfiles.SeatOffset, seat);
+    var edited = stick + new Vector3(.03f, 0, 0);
+    Entry(id, "Stick Position", edited);
+    profiles.Refresh();
+    var invalid = new Vector3(0, float.NegativeInfinity, 0);
+    Entry(id, "Seat Offset", invalid);
+    Entry(id, "Stick Position", invalid);
+    Entry(id, "Throttle Position", invalid);
+    profiles.Refresh();
+    Near(CockpitProfiles.SeatOffset, seat);
+    Near(CockpitProfiles.StickPosition, edited);
+    Near(CockpitProfiles.ThrottlePosition, throttle);
+    Near(Read(stale, "Stick Position", stick), Vector3.zero);
+    Console.WriteLine("PASS shared layout wins over stale side data and survives malformed live edits");
+}
+
 // Migrating the selected legacy side must neither choose the opposite side nor
 // reinterpret already cockpit-anchored coordinates.
 foreach (var selectedLeft in new[] { false, true })

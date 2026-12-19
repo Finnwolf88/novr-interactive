@@ -9,6 +9,16 @@ void Check(bool condition, string message)
     passed++;
     Console.WriteLine("PASS " + message);
 }
+foreach (var left in new[] { true, false })
+{
+    var forward = new V(0,0,1);
+    var bent = new V(left ? .7f : -.7f, -.7f, 0).Unit;
+    var result = ArmPoseMath.ClearTorso(left, forward, bent, .14f, .19f);
+    Check(Math.Abs(result.X) < Math.Abs(bent.X) && result.Y < bent.Y, "Steer the inward elbow down and away from the torso");
+    Check(Math.Abs(result.Length - 1) < .0001f && result.Z == 0, "Elbow stays on the original IK circle");
+    var resting = new V(0, -1, 0);
+    Check(ArmPoseMath.ClearTorso(left, forward, resting, .22f, .11f).Y == -1, "Relaxed arm remains exact");
+}
 float Angle(V a, V b) => (float)(Math.Acos(Math.Clamp(V.Dot(a.Unit, b.Unit), -1, 1)) * 180 / Math.PI);
 V Mirror(V v) => new(-v.X, v.Y, v.Z);
 V Rotate(V v, V axis, float degrees)
@@ -137,6 +147,67 @@ for (var i = 0; i <= 2000; i++)
     last = bend;
 }
 Check(poleGood && maxPoleStep < 8, "Passing the anatomical-pole singularity preserves a continuous usable elbow plane");
+
+// Sweep both the low outside and raised cross-body singularities with a
+// real cuff direction. The projected cuff can otherwise swivel the elbow
+// again on every frame, even while the hand is stationary at the pole.
+foreach (var hz in new[] { 45, 72, 90, 120 })
+foreach (var collective in new[] { false, true })
+foreach (var side in new[] { -1, 1 })
+{
+    var leftSolver = new ArmPoseMath();
+    var rightSolver = new ArmPoseMath();
+    var cuff = new V(.15f, .9f, -.35f).Unit;
+    var dt = 1f / hz;
+    var prior = default(V);
+    var valid = true;
+    var mirrored = true;
+    var maxStep = 0f;
+    var maxSwivel = 0f;
+    var d = default(V);
+    for (var i = -2 * hz; i <= 2 * hz; i++)
+    {
+        d = (pole * side + tangent * (.25f * i * dt)).Unit;
+        var bend = leftSolver.Bend(true, d, cuff, collective, dt: dt);
+        var reflected = rightSolver.Bend(false, Mirror(d), Mirror(cuff), collective, dt: dt);
+        valid &= bend.Finite && Math.Abs(bend.Length - 1) < .0001f && Math.Abs(V.Dot(bend, d)) < .0001f;
+        mirrored &= (Mirror(bend) - reflected).Length < .0001f;
+        if (prior.Length > .5f)
+        {
+            maxStep = Math.Max(maxStep, Angle(prior, bend));
+            maxSwivel = Math.Max(maxSwivel, Angle(prior.OnPlane(d), bend) * hz);
+        }
+        if (i == 0)
+        {
+            for (var frame = 0; frame < hz; frame++)
+            {
+                var held = leftSolver.Bend(true, d, cuff, collective, dt: dt);
+                rightSolver.Bend(false, Mirror(d), Mirror(cuff), collective, dt: dt);
+                valid &= Angle(bend, held) < .05f;
+            }
+        }
+        prior = bend;
+    }
+    var sweep = $"{hz} Hz {(collective ? "collective" : "free")} {(side < 0 ? "cross-body" : "outside")} reach";
+    Check(valid && mirrored, sweep + " stays perpendicular and mirrored without drifting at the pole");
+    Check(maxStep < 8 && maxSwivel < 317, $"{sweep} limits elbow swivel (peak {maxStep:F2}° per frame)");
+    Check(Angle(prior, new ArmPoseMath().Bend(true, d, cuff, collective)) < .05f,
+        sweep + " returns to the exact anatomical grip after leaving the pole");
+}
+
+var discontinuity = new ArmPoseMath();
+var nearPole = (pole + tangent * .32f).Unit;
+var nearHint = pole.OnPlane(nearPole).Unit;
+var startPlane = discontinuity.Bend(true, nearPole, nearHint, true);
+var opposingCuff = Rotate(nearHint, nearPole, -90);
+foreach (var dt in new[] { float.NaN, -1f, 0f, float.PositiveInfinity })
+    Check(Angle(discontinuity.Bend(true, nearPole, opposingCuff, true, dt: dt), startPlane) < .05f,
+        "Invalid or stopped frame time keeps the transported elbow plane");
+Check(Angle(discontinuity.Bend(true, nearPole, opposingCuff, true, dt: .5f), startPlane) < 7.1f,
+    "A tracking-frame hitch cannot spend the entire missing time swiveling the elbow");
+Check(discontinuity.Bend(true, new V(float.MaxValue, 1, 1), neutral, false).Length == 0 &&
+      Angle(discontinuity.Bend(true, direction, opposingCuff, true), new ArmPoseMath().Bend(true, direction, opposingCuff, true)) < .05f,
+    "Unrepresentable reaches invalidate old elbow history before reacquisition");
 
 var rollSolver = new ArmPoseMath();
 var axis = new V(0, 0, 1);

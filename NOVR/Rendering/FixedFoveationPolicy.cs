@@ -42,6 +42,30 @@ internal static class FixedFoveationPolicy
     internal static FixedFoveationLevel WithGazeFallback(FixedFoveationLevel level, bool eyeTracking, bool tracked) =>
         eyeTracking && !tracked && level > FixedFoveationLevel.Strong ? FixedFoveationLevel.Strong : level;
 
+    // Radii are fractions of half the eye target. A tracked fixation needs
+    // less coverage than a fixed region designed for looking around. Shrink
+    // both rings so fewer tiles are still consuming the middle shading rate.
+    internal static void ScopeRadii(FixedFoveationLevel level, float scale, bool follow, bool tracked,
+        out float inner, out float outer)
+    {
+        Radii(level, out inner, out outer);
+        if (follow && tracked)
+        {
+            switch (level)
+            {
+                case FixedFoveationLevel.Mild:     inner = .52f; outer = .82f; break;
+                case FixedFoveationLevel.Balanced: inner = .36f; outer = .64f; break;
+                case FixedFoveationLevel.Strong:   inner = .28f; outer = .53f; break;
+                case FixedFoveationLevel.Extreme:  inner = .23f; outer = .48f; break;
+                // Maximum is already near the native minimum safe radius.
+            }
+        }
+        else if (follow && scale < 1f) scale = 1f;
+        inner *= scale;
+        outer *= scale;
+        if (inner < .15f) inner = .15f;
+    }
+
     internal static void Radii(FixedFoveationLevel level, out float inner, out float outer)
     {
         switch (level)

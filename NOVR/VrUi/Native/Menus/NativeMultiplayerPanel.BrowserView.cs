@@ -39,7 +39,7 @@ public partial class NativeMultiplayerPanel
 
     private InputField? _searchInput;
 
-    private Button? _joinButton;
+    private Button? _joinButton, _previousPage, _nextPage;
 
     private int _selectedIndex = -1;
 
@@ -62,9 +62,9 @@ public partial class NativeMultiplayerPanel
         }
 
         CreateMenuButton("REFRESH", listPanel, new Vector2(-430f, -420f), new Vector2(170f, 34f), ButtonColor, RefreshClicked, 13);
-        CreateMenuButton("<", listPanel, new Vector2(-105f, -420f), new Vector2(62f, 34f), ButtonColor, PreviousPage, 16);
+        _previousPage = CreateMenuButton("‹  Prev", listPanel, new Vector2(-138f, -420f), new Vector2(120f, 42f), ButtonColor, PreviousPage, 16);
         _pageText = CreateText("Page", listPanel, "", new Vector2(0f, -420f), new Vector2(140f, 34f), 13, TextAnchor.MiddleCenter, Color.white);
-        CreateMenuButton(">", listPanel, new Vector2(105f, -420f), new Vector2(62f, 34f), ButtonColor, NextPage, 16);
+        _nextPage = CreateMenuButton("Next  ›", listPanel, new Vector2(138f, -420f), new Vector2(120f, 42f), ButtonColor, NextPage, 16);
         CreateMenuButton("CREATE LOBBY", listPanel, new Vector2(430f, -420f), new Vector2(190f, 34f), ButtonColor, CreateLobbyClicked, 13);
 
         var detailsPanel = CreatePanel("Lobby Details Panel", parent, PanelColor, new Vector2(630f, -15f), new Vector2(690f, 950f));
@@ -234,10 +234,13 @@ public partial class NativeMultiplayerPanel
             SetButtonColor(row.Button, lobbyIndex == _selectedIndex ? ButtonSelectedColor : ButtonColor);
         }
 
+        var lastPage = GetLastPage();
+        if (_previousPage != null)
+            _previousPage.interactable = _page > 0 && _visibleLobbies.Count > 0;
+        if (_nextPage != null)
+            _nextPage.interactable = _page < lastPage;
         if (_pageText != null)
-        {
-            _pageText.text = $"{_page + 1} / {GetLastPage() + 1}";
-        }
+            _pageText.text = _visibleLobbies.Count == 0 ? "0 / 0" : $"{_page + 1} / {lastPage + 1}";
     }
 
     private void PreviousPage()

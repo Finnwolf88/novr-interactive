@@ -90,4 +90,5 @@ Check("Failure permits retry but an already-active session never admits a second
     Assert(!gate.TryBegin(true) && !gate.IsBusy);
     Assert(gate.TryBegin(false)); // later return to menu after that session ends
 });
+NativePreferencesChecks.Run(Check);
 Console.WriteLine($"{checks} UI lifecycle checks passed (offline doubles; no game inputs).");

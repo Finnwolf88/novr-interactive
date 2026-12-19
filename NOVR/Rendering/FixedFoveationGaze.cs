@@ -1,6 +1,10 @@
 using System;
 using UnityEngine;
-using UnityEngine.Rendering.Universal;
+#if NOVR_UNITY6
+using EyeView = UnityEngine.Matrix4x4;
+#else
+using EyeView = UnityEngine.Rendering.Universal.CameraData;
+#endif
 using UnityEngine.XR.OpenXR;
 
 namespace NOVR.Rendering;
@@ -13,8 +17,12 @@ internal sealed partial class FixedFoveationRuntime
     private bool _gazeReadWarning;
     private readonly FoveationGazeStabilizer _gazeStabilizer = new();
 
+    partial void ClearPairConfirmation();
+
     private void ResetGazeTracking()
     {
+        ClearPairConfirmation();
+        NovrEyeGaze.InvalidateSample();
         _eyeGazeState[0] = _eyeGazeState[1] = NovrEyeGazeReadState.Unavailable;
         _eyeGazeFrame[0] = _eyeGazeFrame[1] = -1;
         _asymmetricGazeFailureFrame = -1;
@@ -65,18 +73,18 @@ internal sealed partial class FixedFoveationRuntime
         {
             if (!ModConfiguration.Instance.FixedFoveation.UseEyeTracking.Value) return "Centre: fixed.";
             var owner = _instance;
-            if (owner == null || !IsAvailable) return "Eye tracking inactive on this setup.";
-            if (owner._level == FixedFoveationLevel.Off) return "Eye tracking selected; foveation is Off.";
-            if (!owner.TryGetRecentGazeState(out var recentState)) return "Eye tracking: waiting for a flight view.";
+            if (owner == null || !IsAvailable) return "Eye tracking inactive.";
+            if (owner._level == FixedFoveationLevel.Off) return "Eye tracking selected. Foveation is Off.";
+            if (!owner.TryGetRecentGazeState(out var recentState)) return "Eyes waiting for a flight view.";
             var state = recentState switch
             {
                 NovrEyeGazeReadState.Tracked => "Centre: following tracked eyes.",
-                NovrEyeGazeReadState.Unsupported => "Fixed fallback: runtime has no eye-gaze support.",
-                NovrEyeGazeReadState.Unfocused => "Fixed fallback: VR session is not focused.",
-                NovrEyeGazeReadState.Untracked => "Fixed fallback: eyes are not tracked.",
-                NovrEyeGazeReadState.Stale => "Fixed fallback: waiting for fresh eye tracking.",
-                NovrEyeGazeReadState.Invalid => "Fixed fallback: eye pose is invalid.",
-                _ => "Fixed fallback: no eye gaze. Check headset settings."
+                NovrEyeGazeReadState.Unsupported => "Fixed centre — no eye-gaze support.",
+                NovrEyeGazeReadState.Unfocused => "Fixed centre — VR is not focused.",
+                NovrEyeGazeReadState.Untracked => "Fixed centre — eyes not tracked.",
+                NovrEyeGazeReadState.Stale => "Fixed until fresh eye tracking resumes.",
+                NovrEyeGazeReadState.Invalid => "Fixed centre — eye pose is invalid.",
+                _ => "Fixed centre — no eye gaze."
             };
             return owner.CurrentRenderLevel != owner._level ? state + " Using Strong." : state;
         }
@@ -93,13 +101,23 @@ internal sealed partial class FixedFoveationRuntime
         }
     }
 
-    private bool ResolveCenter(CameraData cameraData, Matrix4x4 projection, bool flippedTarget, out float x, out float y)
+#if !NOVR_UNITY6
+    private bool ResolveCenter(EyeView cameraData, Matrix4x4 projection, bool flippedTarget, out float x, out float y)
     {
-        if (!FixedFoveationCameraPolicy.TryCenter(projection.m02, projection.m12, out x, out y)) return false;
-        var eye = cameraData.xr.multipassId;
+        var target = cameraData.cameraTargetDescriptor;
+        return ResolveCenter(cameraData.camera, cameraData, projection, cameraData.xr.multipassId,
+            target.width, target.height, flippedTarget, out x, out y);
+    }
+#endif
+
+    private bool ResolveCenter(Camera camera, EyeView view, Matrix4x4 projection, int eye, int width, int height,
+        bool flippedTarget, out float x, out float y)
+    {
+        if (!FixedFoveationCameraPolicy.TryCenter(projection.m02, projection.m12, out x, out y) ||
+            eye < 0 || eye > 1 || width <= 0 || height <= 0) return false;
         var useGaze = _level != FixedFoveationLevel.Off && ModConfiguration.Instance.FixedFoveation.UseEyeTracking.Value;
         if (useGaze)
-            ResolveGaze(cameraData, projection, eye, ref x, ref y);
+            ResolveGaze(camera, view, projection, eye, width, height, ref x, ref y);
         if (!useGaze)
         {
             // Fallback and fixed centres never inherit a held gaze.
@@ -123,13 +141,23 @@ internal sealed partial class FixedFoveationRuntime
         return true;
     }
 
-    private void ResolveGaze(CameraData cameraData, Matrix4x4 projection, int eye, ref float x, ref float y)
+    private void WarnOnceAboutEyeInput()
+    {
+        if (_gazeReadWarning) return;
+        _gazeReadWarning = true;
+        Debug.LogWarning("[NOVR] Eye input unavailable. Using a fixed centre.");
+    }
+
+    private void ResolveGaze(Camera camera, EyeView view, Matrix4x4 projection, int eye, int width, int height,
+        ref float x, ref float y)
     {
         // The input reader shares one fresh sample between both eyes. Remove
         // its head rotation from the actual camera pose to recover the complete
         // tracking origin, including NOVR's recenter calibration. Use the actual
         // eye view as well as its projection: eyes can be independently canted.
         var now = Time.frameCount;
+        if (_eyeGazeFrame[eye] < now - 1)
+            _gazeStabilizer.Reset(eye);
         var state = NovrEyeGazeReadState.Unavailable;
         try
         {
@@ -144,8 +172,11 @@ internal sealed partial class FixedFoveationRuntime
                 }
                 else
                 {
-                    var camera = cameraData.camera;
-                    var eyeView = cameraData.xr.GetViewMatrix(0);
+#if NOVR_UNITY6
+                    var eyeView = view;
+#else
+                    var eyeView = view.xr.GetViewMatrix(0);
+#endif
                     var originRotation = camera.transform.rotation * Quaternion.Inverse(pose.HeadRotation);
                     var direction = eyeView.MultiplyVector(originRotation * (pose.Rotation * Vector3.forward));
                     // MultiplyVector excludes seat/aircraft translation. Eye view uses
@@ -153,22 +184,17 @@ internal sealed partial class FixedFoveationRuntime
                     if (FoveationGazePolicy.TryProject(direction.x, direction.y, -direction.z,
                         projection.m00, projection.m11, projection.m02, projection.m12, out var gazeX, out var gazeY))
                     {
-                        var target = cameraData.cameraTargetDescriptor;
-                        _gazeStabilizer.Stabilize(eye, target.width, target.height, ref gazeX, ref gazeY);
+                        _gazeStabilizer.Stabilize(eye, width, height, ref gazeX, ref gazeY);
                         x = gazeX; y = gazeY;
                     }
                     else state = NovrEyeGazeReadState.Invalid;
                 }
             }
         }
-        catch (Exception error)
+        catch (Exception)
         {
             state = NovrEyeGazeReadState.Unavailable;
-            if (!_gazeReadWarning)
-            {
-                _gazeReadWarning = true;
-                Debug.LogWarning("[NOVR] Eye input unavailable; using fixed foveation: " + error.Message);
-            }
+            WarnOnceAboutEyeInput();
         }
         if (eye >= 0 && eye <= 1)
         {

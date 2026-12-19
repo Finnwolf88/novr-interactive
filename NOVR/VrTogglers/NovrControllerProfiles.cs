@@ -29,6 +29,18 @@ public static class NovrControllerProfiles
         var existing = (OpenXRFeature[]?)FeaturesField.GetValue(settings);
         var profiles = existing != null ? new List<OpenXRFeature>(existing) : new List<OpenXRFeature>();
 
+#if NOVR_UNITY6
+        if (NOVR.Compatibility.D3D11Startup.ProtonVulkan &&
+            !profiles.Exists(profile => profile is NOVR.VrTogglers.ProtonVulkanFeature))
+        {
+            var binding = ScriptableObject.CreateInstance<NOVR.VrTogglers.ProtonVulkanFeature>();
+            NameUiField.SetValue(binding, "Proton Vulkan");
+            FeatureIdField.SetValue(binding, "novr.proton.vulkan");
+            CompanyField.SetValue(binding, "NOVR");
+            binding.enabled = true;
+            profiles.Add(binding);
+        }
+#endif
         TryAddOptional(() => AddOculusTouch(profiles));
         // Standard Touch remains available on SteamVR. These optional profiles
         // use their existing OnInstanceCreate extension guards, so a runtime

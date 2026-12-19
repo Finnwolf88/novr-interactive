@@ -1,3 +1,4 @@
+using NOVR.Compatibility;
 using System.Reflection;
 using Mono.Cecil;
 using Attributes = Mono.Cecil.TypeAttributes;
@@ -185,8 +186,51 @@ internal static class Program
             Check(PluginPresence.IsEnabled(novrPatcherDir), "NOMM-nested NOVR.dll under plugins enables patcher.");
             Check(PluginPresence.IsEnabled(Path.Combine(root, "CustomPatcherLocation")), "Non-standard patcher layout without patchers/ root fails open.");
 
+            CheckFirstLaunch(root, bepRoot, novrPatcherDir, nommNestedPluginDir);
             Console.WriteLine($"{_passed} source-linked managed payload checks passed (real Cecil; Windows sharing assertion runs only on Windows; no game launched).");
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    private static void CheckFirstLaunch(string root, string bep, string patcher, string plugin)
+    {
+        var data = Path.Combine(root, "NuclearOption_Data");
+        var payload = Path.Combine(patcher, "CopyToGame");
+        var managed = Directory.CreateDirectory(Path.Combine(payload, "Data", "Managed")).FullName;
+        var subsystem = Directory.CreateDirectory(Path.Combine(payload, "Data", "UnitySubsystems", "UnityOpenXR")).FullName;
+        var native = Directory.CreateDirectory(Path.Combine(payload, "Plugins", Environment.Is64BitProcess ? "x64" : "x86")).FullName;
+        var manifest = Path.Combine(subsystem, "UnitySubsystemsManifest.json");
+        File.WriteAllText(manifest, "descriptor");
+        foreach (var name in new[] { "Unity.XR.OpenXR", "Unity.XR.Management" })
+            Write(Path.Combine(managed, name + ".dll"), name, 1);
+        foreach (var name in new[] { "UnityOpenXR.dll", "openxr_loader.dll" })
+            File.WriteAllText(Path.Combine(native, name), name);
+
+        foreach (var flag in new[] { "-novr-flat", "-batchmode", "-nographics" })
+        {
+            Patcher.PreparePayload(patcher, data, new[] { flag });
+            Check(!Directory.Exists(data) && !PayloadFile.ConsumeNativeStaged(), "No payload writes or handoff on " + flag);
+        }
+
+        XrPayloadBootstrapResult Launch()
+        {
+            Patcher.PreparePayload(patcher, data, new[] { "-force-d3d11" });
+            return XrPayloadBootstrap.EnsureInstalled(plugin, data, bep, Environment.Is64BitProcess, _ => { });
+        }
+        var first = Launch();
+        Check(first.Status == XrPayloadBootstrapStatus.RestartRequired && first.CopiedNative && !first.CopiedManaged,
+            "A first launch remembers native files installed by the preloader before plugin comparison.");
+        Check(!PayloadFile.ConsumeNativeStaged(), "The plugin consumes the preloader signal exactly once.");
+        var starts = 0;
+        bool Start() { starts++; return true; }
+        Check(XrPayloadBootstrap.TryRestartOnce(false, Start) && starts == 1, "One fresh restart is permitted.");
+        Check(!XrPayloadBootstrap.TryRestartOnce(true, Start) && starts == 1, "An earlier D3D11 or XR restart blocks a second restart.");
+        Check(!XrPayloadBootstrap.TryRestartOnce(false, () => false), "A failed handoff leaves the manual restart notice available.");
+        Check(Launch().Status == XrPayloadBootstrapStatus.Ready, "Unchanged payload on a restart is ready.");
+        File.WriteAllText(manifest, "new descriptor");
+        Check(Launch().Status == XrPayloadBootstrapStatus.RestartRequired, "Manifest-only changes need subsystem rediscovery.");
+        File.WriteAllText(Path.Combine(native, "UnityOpenXR.dll"), "changed");
+        Check(Launch().Status == XrPayloadBootstrapStatus.RestartRequired, "A native runtime upgrade triggers the same handoff.");
+        Check(Launch().Status == XrPayloadBootstrapStatus.Ready, "Unchanged native files do not request another restart.");
     }
 }

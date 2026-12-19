@@ -80,13 +80,50 @@ internal static class FlightControlMath
     public static (float pitch, float roll) Stick(float tiltX, float tiltY, float tiltZ,
         float angle, float deadzone, float exponent)
     {
-        if (!IsFinite(tiltX) || !IsFinite(tiltY) || !IsFinite(tiltZ) || !IsFinite(angle) || angle <= 0f)
-            return (0f, 0f);
-        const float radiansToDegrees = 180f / (float)Math.PI;
-        // Nuclear Option uses negative pitch for nose-up (negative local X rotation).
-        // Tilting the handle toward the pilot gives negative Z, matching that convention.
-        return (Axis((float)Math.Atan2(tiltZ, tiltY) * radiansToDegrees / angle, deadzone, exponent),
-                Axis((float)Math.Atan2(tiltX, tiltY) * radiansToDegrees / angle, deadzone, exponent));
+        var stick = SampleStick(tiltX, tiltY, tiltZ, angle, deadzone, exponent);
+        return (stick.pitch, stick.roll);
+    }
+
+    internal const float DefaultRollCenterSensitivity = .82f;
+
+    // One sample drives both the mechanical stop and the flight command.
+    // Shaping the visible angle with Axis made the socket lag behind the wrist.
+    internal static (float pitch, float roll, float pitchDegrees, float rollDegrees) SampleStick(
+        float tiltX, float tiltY, float tiltZ, float limit, float deadzone, float exponent,
+        float lateral = 0f, float forward = 0f, float rollCenterSensitivity = DefaultRollCenterSensitivity)
+    {
+        if (!IsFinite(tiltX) || !IsFinite(tiltY) || !IsFinite(tiltZ) || !IsFinite(limit) ||
+            !IsFinite(lateral) || !IsFinite(forward) || limit <= 0f || limit >= 90f)
+            return default;
+        const float degrees = 180f / (float)Math.PI;
+        // A pull toward the pilot is negative Z, i.e. negative pitch.
+        var pitch = AssistedTilt((float)Math.Atan2(tiltZ, tiltY) * degrees, forward, limit);
+        var roll = AssistedTilt((float)Math.Atan2(tiltX, tiltY) * degrees, lateral, limit);
+        // Soften only the roll command after the pilot's existing response
+        // curve. The gain rises smoothly to one at either mechanical stop.
+        var rollCommand = Axis(roll / limit, deadzone, exponent);
+        var gain = IsFinite(rollCenterSensitivity) ? Clamp(rollCenterSensitivity, .5f, 1f) : DefaultRollCenterSensitivity;
+        rollCommand *= 1f - (1f - gain) * (1f - Math.Abs(rollCommand));
+        return (Axis(pitch / limit, deadzone, exponent), rollCommand, pitch, roll);
+    }
+
+    private static float AssistedTilt(float degrees, float movement, float limit)
+    {
+        var wrist = Clamp(degrees, -limit, limit);
+        const float noise = .004f;
+        if (Math.Abs(movement) <= noise)
+            return wrist;
+
+        // A hand following the 148 mm stick arc already supplied that tilt.
+        // Count only extra travel in that direction. Using arc length bounds
+        // the projected movement on diagonals too. For long custom throws,
+        // cap the gain so further wrist tilt can never reduce the command.
+        const float arcPerDegree = .148f * (float)Math.PI / 180f;
+        var direction = Math.Sign(movement);
+        var overlap = Math.Max(0f, direction * wrist) * arcPerDegree;
+        var extra = Math.Max(0f, Math.Abs(movement) - noise - overlap);
+        var travel = Math.Max(.060f - noise, limit * arcPerDegree);
+        return Clamp(wrist + direction * limit * Math.Min(1f, extra / travel), -limit, limit);
     }
 
     public static float StickTwist(float rotationY, float rotationW, float angle, float deadzone, float exponent)

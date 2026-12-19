@@ -312,10 +312,9 @@ internal sealed class NativeHandOptionWheel : MonoBehaviour
     {
         if (!hand.Valid || !hand.HasAxis)
             return false;
-        // Dead/spectating input cannot stay blocked by a grip or map gesture
-        // that belonged to the previous aircraft.
+        // Dead/spectating input cannot stay blocked by a previous cockpit grip.
         if (!flight) return true;
-        if (HelmetNightVision.OwnsHand(side == 0) || CockpitMapInteraction.ReservesThumbstick(side == 0)) return false;
+        if (HelmetNightVision.OwnsHand(side == 0)) return false;
         var controls = MotionFlightController.Instance;
         var stick = (side == 0) == ModConfiguration.Instance.MotionControls.LeftHanded.Value;
         return controls == null || !(stick ? controls.StickHeld : controls.ThrottleHeld);
@@ -376,7 +375,7 @@ internal sealed class NativeHandOptionWheel : MonoBehaviour
         go.transform.SetParent(_view!.transform, false);
         go.layer = _view.layer;
         var label = go.GetComponent<Text>();
-        label.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        label.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         label.text = text;
         label.fontSize = size;
         label.color = Color.white;

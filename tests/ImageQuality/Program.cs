@@ -13,6 +13,16 @@ var count = 0;
 void Check(bool ok, string why) { if (!ok) throw new Exception(why); count++; }
 void Near(float actual, float expected, string why) => Check(MathF.Abs(actual - expected) < 1e-5f, $"{why} ({actual} vs {expected})");
 
+Check(!MirrorCrop.TryGetScale(2504, 2504, 0, 0, out _, out _), "Skip a minimized window");
+Check(!MirrorCrop.TryGetScale(0, 0, 1920, 1080, out _, out _), "Skip an unavailable eye");
+Check(MirrorCrop.TryGetScale(2504, 2504, 1920, 1080, out var mx, out var my), "Steam Frame eye available");
+Near(mx, 1, "Keep the full eye width in landscape");
+Near(my, -9f / 16, "Invert the raw D3D11 eye and preserve the desktop aspect ratio");
+Near((1f - my) * .5f, .78125f, "Start at the lower edge of the centered landscape crop");
+MirrorCrop.TryGetScale(2240, 2520, 1080, 1920, out mx, out my);
+Near(mx, (1080f / 1920) / (2240f / 2520), "Crop the sides in portrait");
+Near(my, -1, "Invert the full height in portrait");
+
 // ---------------------------------------------------------------- resting vignette
 Near(RestingVignette.Remap(.4f), 0, "The game's resting value maps to no darkening");
 Near(RestingVignette.Remap(1), 1, "Full blackout stays full");

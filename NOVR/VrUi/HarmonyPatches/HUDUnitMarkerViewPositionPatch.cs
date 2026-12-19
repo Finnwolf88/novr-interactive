@@ -10,6 +10,38 @@ using HudView = NOVR.VrUi.HarmonyPatches.VrHudProjection.HudView;
 
 namespace NOVR.VrUi.HarmonyPatches;
 
+// Both the native marker loop and the optional fast path must retire a
+// previous frame's image before either gaze or native paint can select it.
+internal static class HudMarkerProjection
+{
+    internal static bool TryResolve(HUDUnitMarker marker, FactionHQ? hq, out Vector3 worldPosition)
+    {
+        worldPosition = default;
+        if (marker.unit == null)
+            return false;
+        GlobalPosition known;
+        if (!marker.outdated)
+            known = marker.unit.GlobalPosition();
+        else if (hq == null || !hq.TryGetKnownPosition(marker.unit, out known))
+            return false;
+        worldPosition = known.ToLocalPosition();
+        return true;
+    }
+
+    internal static bool Place(Image image, Transform marker, in HudView view, Vector3 worldPosition)
+    {
+        if (!view.TryProject(worldPosition, out var position))
+        {
+            if (image.enabled)
+                image.enabled = false;
+            return false;
+        }
+        marker.position = position;
+        if (!image.enabled)
+            image.enabled = true;
+        return true;
+    }
+}
 
 // Ensures our hud markers are in our VR UI camera's space.
 //
@@ -62,6 +94,10 @@ internal static class HUDUnitMarkerViewPositionPatch
             return;
         if (Styled.TryGetValue(marker, out var styled) && ReferenceEquals(styled, image))
             return;
+        // 0.35 creates unitIcon on the desktop UI layer (5) even below the
+        // converted canvas. Make a fresh contact visible on its first frame,
+        // before the periodic hierarchy sync and native Select processing.
+        image.gameObject.layer = (int)LayerHelper.GetVrUiLayer();
         HudElementStyle.Add(image, HudElementKind.Marker);
         Styled[marker] = image;
     }
@@ -124,8 +160,8 @@ internal static class HUDUnitMarkerViewPositionPatch
         [HarmonyPriority(Priority.High)]
         private static void Prefix(global::CombatHUD __instance)
         {
-            _passHud = SceneSingleton<global::CombatHUD>.i;
-            _passHasView = HudView.TryCapture(out _passView);
+            _passHud = __instance;
+            _passHasView = XRSettings.enabled && HudView.TryCapture(out _passView);
             if (_passHasView)
                 RotateTargetInfo(_passHud, _passView.HudRotation);
             PruneStyled(__instance);
@@ -157,7 +193,6 @@ internal static class HUDUnitMarkerViewPositionPatch
         [HarmonyPrefix]
         private static bool Prefix(global::HUDUnitMarker __instance, FactionHQ hq, global::GlobalPosition viewPosition, Vector3 cameraForward)
         {
-            EnsureStyled(__instance);
             HudView view;
             global::CombatHUD? hud;
             if (_pass)
@@ -171,36 +206,43 @@ internal static class HUDUnitMarkerViewPositionPatch
             {
                 // Outside the per-frame pass (a marker positions itself once
                 // when it is created): same work, for this one call.
-                if (!HudView.TryCapture(out view))
+                if (!XRSettings.enabled || !HudView.TryCapture(out view))
                     return true;
                 hud = SceneSingleton<global::CombatHUD>.i;
                 RotateTargetInfo(hud, view.HudRotation);
             }
 
             var markerTransform = MarkerTransform(__instance);
+            if (__instance.image == null)
+                return false;
+            EnsureStyled(__instance);
+            // CombatHUD has one shared arrow and target label for targetList[0].
+            // A later secondary marker must not overwrite the primary bearing.
+            var primary = __instance.selected && hud != null && hud.GetTargetList() is { Count: > 0 } targets &&
+                targets[0] == __instance.unit;
+            if (markerTransform == null || Hidden(__instance) || __instance.unit == null ||
+                !HudMarkerProjection.TryResolve(__instance, hq, out var knownWorldPosition))
+            {
+                if (__instance.image.enabled)
+                    __instance.image.enabled = false;
+                if (primary)
+                    SetTargetArrow(hud, false, Vector3.zero, 0.0f, view);
+                return false;
+            }
             markerTransform.rotation = view.HudRotation;
-
-            if (Hidden(__instance))
-                return false;
-
-            GlobalPosition knownPosition = __instance.unit.GlobalPosition();
-            if (__instance.outdated && !hq.TryGetKnownPosition(__instance.unit, out knownPosition))
-                return false;
-
-            var knownWorldPosition = knownPosition.ToLocalPosition();
             if (__instance.selected)
             {
-                if (view.PinToScreenEdge(knownWorldPosition, out var rayToScreen, out var arrowAngle))
+                if (primary && view.PinToScreenEdge(knownWorldPosition, out var rayToScreen, out var arrowAngle))
                 {
                     __instance.image.enabled = false;
                     SetTargetArrow(hud, true, rayToScreen, arrowAngle, view);
                 }
                 else
                 {
-                    __instance.image.enabled = true;
-                    if (view.TryProject(knownWorldPosition, out var targetHudPosition))
-                        markerTransform.position = targetHudPosition;
-                    SetTargetArrow(hud, false, Vector3.zero, 0.0f, view);
+                    if (primary)
+                        SetTargetArrow(hud, false, Vector3.zero, 0.0f, view);
+                    if (!HudMarkerProjection.Place(__instance.image, markerTransform, view, knownWorldPosition))
+                        return false;
                 }
 
                 if (!__instance.unit.HasRadarEmission())
@@ -221,18 +263,10 @@ internal static class HUDUnitMarkerViewPositionPatch
                         : Icon(__instance);
                 }
             }
-            else if (Vector3.Dot(knownWorldPosition - view.MainPosition, view.MainForward) < 0.0f)
-            {
-                if (!__instance.image.enabled)
-                    return false;
-                __instance.image.enabled = false;
-            }
             else
             {
-                if (!__instance.image.enabled)
-                    __instance.image.enabled = true;
-                if (view.TryProject(knownWorldPosition, out var targetHudPosition))
-                    markerTransform.position = targetHudPosition;
+                if (!HudMarkerProjection.Place(__instance.image, markerTransform, view, knownWorldPosition))
+                    return false;
 
                 if (__instance.fresh)
                 {

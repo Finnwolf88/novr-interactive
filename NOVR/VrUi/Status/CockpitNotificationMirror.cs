@@ -18,6 +18,7 @@ internal sealed class CockpitNotificationMirror
     private float _textScale = float.NaN;
     private int _rows, _lines;
     private string? _last;
+    private bool _hasContent;
     internal CockpitNotificationMirror(TMP_Text source, Transform parent, Vector2 position, Vector2 size, int fontSize, bool feed = false)
     {
         Source = source;
@@ -41,7 +42,7 @@ internal sealed class CockpitNotificationMirror
             copy.richText = false;
             copy.raycastTarget = false;
             copy.alignment = TextAlignmentOptions.TopLeft;
-            copy.enableWordWrapping = !feed;
+            copy.textWrappingMode = feed ? TextWrappingModes.NoWrap : TextWrappingModes.Normal;
             copy.overflowMode = TextOverflowModes.Ellipsis;
             copy.maxVisibleLines = feed ? 1 : 2;
             var height = size.y / _copies.Length;
@@ -62,19 +63,26 @@ internal sealed class CockpitNotificationMirror
             _hide.Apply();
         else
             _hide.Restore();
-        Visible = visible;
-        for (var i = 0; i < _copies.Length; i++)
-            _copies[i].enabled = visible && i < _rows;
-        if (!visible)
-            return;
-        if (_last != text)
+        if (visible && _last != text)
         {
             _last = text;
             var compact = CockpitAlertMath.LatestFeed(text, feed ? _rows : _lines);
+            _hasContent = !string.IsNullOrWhiteSpace(compact);
             var lines = feed ? compact.Split('\n') : new[] { compact };
             for (var i = 0; i < _copies.Length; i++)
                 _copies[i].text = i < lines.Length ? lines[i] : "";
         }
+        // Rich-text wrappers can survive the last expired line. Do not
+        // leave a dark backplate visible when nothing can actually draw.
+        Visible = visible && _hasContent;
+        for (var i = 0; i < _copies.Length; i++)
+        {
+            var enabled = Visible && i < _rows;
+            if (_copies[i].enabled != enabled)
+                _copies[i].enabled = enabled;
+        }
+        if (!Visible)
+            return;
         var color = feed ? new Color(.72f, .82f, .84f, .85f) : Source!.color;
         color.a *= opacity;
         foreach (var copy in _copies)

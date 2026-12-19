@@ -50,6 +50,12 @@ internal sealed partial class CockpitHudWidgets
         Select(id);
         Place();
     }
+    private static Vector3 TrackingToCockpit(Transform gameRoot, Transform eye, Vector3 point)
+    {
+        var space = new CockpitWidgetSpace(eye.position, eye.rotation, gameRoot.position);
+        return space.FromRigVector(gameRoot.TransformVector(point));
+    }
+
     private bool TryLiveWristFrame(string id, out Vector3 origin, out Quaternion rotation)
     {
         origin = Vector3.zero;
@@ -69,7 +75,7 @@ internal sealed partial class CockpitHudWidgets
         var handRotation = Quaternion.Inverse(eye.rotation) * PilotHandVisuals.FreeHandRotation(left, hand, gameRoot);
         var forward = handRotation * Vector3.forward;
         var dorsal = handRotation * (left ? Vector3.left : Vector3.right);
-        origin = CockpitWidgetSpace.ToLocal(eye.position, eye.rotation, gameRoot.TransformPoint(hand.Position)) - forward * .09f + dorsal * .045f;
+        origin = TrackingToCockpit(gameRoot, eye, hand.Position) - forward * .09f + dorsal * .045f;
         rotation = Quaternion.LookRotation(-dorsal, forward);
         return true;
     }
@@ -146,9 +152,9 @@ internal sealed partial class CockpitHudWidgets
         var dt = now - widget.WristLastTime;
         widget.WristLastTime = now;
         var camera = APIBus.MainCamera;
-        if (camera == null || !Space(out _, out _, out var eye))
+        if (camera == null || !Space(out var gameRoot, out _, out var eye))
             return widget.WristVisibility.Update(false, true, false, 0, 0, 0, dt);
-        var head = CockpitWidgetSpace.ToLocal(eye.position, eye.rotation, camera.transform.position);
+        var head = TrackingToCockpit(gameRoot, eye, camera.transform.localPosition);
         var towards = cockpitPosition - head;
         var direction = towards.normalized;
         var gaze = Quaternion.Inverse(eye.rotation) * camera.transform.forward;

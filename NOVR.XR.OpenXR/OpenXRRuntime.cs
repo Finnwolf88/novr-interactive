@@ -11,13 +11,13 @@ namespace UnityEngine.XR.OpenXR
         /// <summary>
         /// Name of the current runtime.
         /// </summary>
-        public static string name =>
+        public static string name => Application.platform == RuntimePlatform.LinuxPlayer ? "LinuxXR (OpenXR)" :
             Internal_GetRuntimeName(out var runtimeNamePtr) ? Marshal.PtrToStringAnsi(runtimeNamePtr) : "";
 
         /// <summary>
         /// Version of the current runtime.
         /// </summary>
-        public static string version =>
+        public static string version => Application.platform == RuntimePlatform.LinuxPlayer ? "" :
             Internal_GetRuntimeVersion(out var major, out var minor, out var patch) ? $"{major}.{minor}.{patch}" : "";
 
         /// <summary>
@@ -50,7 +50,7 @@ namespace UnityEngine.XR.OpenXR
         /// </summary>
         /// <param name="extensionName">Name of the extension</param>
         /// <returns>True if the extension matching the given name is enabled, false otherwise</returns>
-        public static bool IsExtensionEnabled(string extensionName) => Internal_IsExtensionEnabled(extensionName);
+        public static bool IsExtensionEnabled(string extensionName) => Application.platform != RuntimePlatform.LinuxPlayer && Internal_IsExtensionEnabled(extensionName);
 
         /// <summary>
         /// Queries if the OpenXR extension was requested. The extension may or may not be enabled.

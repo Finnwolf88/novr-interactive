@@ -37,6 +37,24 @@ foreach (var profile in new[] { ControllerBindingProfile.Frame, ControllerBindin
                     "Touch diagram never exposes system/unsupported inputs as assignments");
     }
 var custom = ControllerBindingDefaults.Actions.ToDictionary(a => a, _ => new ControllerActionBinding(ControllerButton.None, ControllerHandRole.Left));
+foreach (var layout in new[] { TouchLayout.Classic, TouchLayout.Compact })
+    foreach (var stickLeft in new[] { false, true })
+    {
+        ControllerActionId[] At(bool left, ControllerButton button) =>
+            ControllerDiagramModel.Assigned(left, button, ControllerBindingProfile.Touch, stickLeft,
+                action => ControllerBindingDefaults.Get(ControllerBindingProfile.Touch, action, layout));
+        var compact = layout == TouchLayout.Compact;
+        Check(At(stickLeft, ControllerButton.Trigger).SequenceEqual(new[] { compact ? ControllerActionId.FireSelected : ControllerActionId.Guns }),
+            "Diagram identifies the right firing action for each grip and layout");
+        Check(At(stickLeft, ControllerButton.Primary).SequenceEqual(new[] { compact ? ControllerActionId.Map : ControllerActionId.WeaponRelease }),
+            "The physical primary face button trades split fire for direct map access");
+        Check(At(compact == stickLeft, ControllerButton.Secondary).Contains(ControllerActionId.MapCancel) &&
+            !At(compact != stickLeft, ControllerButton.Secondary).Contains(ControllerActionId.MapCancel),
+            "Full-map cancel follows the throttle on Classic and stick on Compact");
+        Check(At(stickLeft, ControllerButton.Secondary).Contains(ControllerActionId.UnlockTarget) &&
+            At(!stickLeft, ControllerButton.Secondary).Contains(ControllerActionId.NextWeapon),
+            "Both held assignments still appear beside full-map actions");
+    }
 custom[ControllerActionId.Map] = new(ControllerButton.Secondary, ControllerHandRole.Right);
 custom[ControllerActionId.UnlockTarget] = new(ControllerButton.Secondary, ControllerHandRole.Stick);
 var shared = ControllerDiagramModel.Assigned(false, ControllerButton.Secondary, ControllerBindingProfile.Touch, false, a => custom[a]);

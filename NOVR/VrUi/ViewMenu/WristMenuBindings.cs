@@ -23,6 +23,9 @@ internal sealed partial class WristMenu
         return binding.Button == ControllerButton.None ? "Unassigned" : (left ? "L · " : "R · ") + text;
     }
 
+    private static string ActiveShortcut(ControllerActionId action) =>
+        Bindings.IsSuppressed(action) ? "Unavailable" : DescribeBinding(Bindings.Get(action));
+
     private string HandHelp(bool stick)
     {
         var left = stick ? StickLeft : !StickLeft;
@@ -32,6 +35,7 @@ internal sealed partial class WristMenu
         {
             var binding = Bindings.Get(action);
             if (binding.Button == ControllerButton.None || action == ControllerActionId.Map || action == ControllerActionId.WristMenu ||
+                action == ControllerActionId.MapCancel || Bindings.IsSuppressed(action) ||
                 ControllerBindings.ResolveLeft(binding.Hand, StickLeft) != left)
                 continue;
             if (++count > 7)

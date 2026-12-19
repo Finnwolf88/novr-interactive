@@ -57,7 +57,7 @@ public partial class NativeWorkshopPanel : MonoBehaviour
     public void Initialize(NativeGameActionAdapter actions, RectTransform root)
     {
         _actions = actions;
-        _font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         _steamWorkshop = gameObject.GetComponent<SteamWorkshop>() ?? gameObject.AddComponent<SteamWorkshop>();
         BuildLayout(root);
     }

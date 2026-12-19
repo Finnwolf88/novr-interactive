@@ -9,8 +9,14 @@
     <Compile Include="../../NOVR/VrUi/Targeting/GazeRingGraphic.cs" Link="GazeRingGraphic.cs" />
     <Compile Include="../../NOVR/VrUi/Targeting/TargetCueMode.cs" Link="TargetCueMode.cs" />
     <Compile Include="../../NOVR/VrUi/Targeting/GazeLockPriority.cs" Link="GazeLockPriority.cs" />
+    <Compile Include="../../NOVR/VrUi/Targeting/PhysicalCueCandidates.cs" Link="PhysicalCueCandidates.cs" />
     <Compile Include="../../NOVR/VrUi/Targeting/TargetCueCandidates.cs" Link="TargetCueCandidates.cs" />
+    <Compile Include="../../NOVR/VrUi/Targeting/TargetAcquisitionCue.cs" Link="TargetAcquisitionCue.cs" />
     <Compile Include="../../NOVR/VrUi/HarmonyPatches/GazeTargetSelectionPatch.cs" Link="GazeTargetSelectionPatch.cs" />
+    <Compile Include="../../NOVR/VrUi/HarmonyPatches/VrHudProjection.cs" Link="VrHudProjection.cs" />
+    <Compile Include="../../NOVR/VrCamera/VrZoomMath.cs" Link="VrZoomMath.cs" />
+    <Compile Include="../../NOVR/VrUi/HarmonyPatches/HUDUnitMarkerViewPositionPatch.cs" Link="HUDUnitMarkerViewPositionPatch.cs" />
+    <Compile Include="../../NOVR/VrUi/HarmonyPatches/FlightHudVelocityVectorPatch.cs" Link="FlightHudVelocityVectorPatch.cs" />
     <Compile Include="../../NOVR/VrUi/Hud/NOVRTargetDesignatorBehavior.cs" Link="NOVRTargetDesignatorBehavior.cs" />
     <PackageReference Include="BepInEx.BaseLib" Version="5.4.16" />
   </ItemGroup>

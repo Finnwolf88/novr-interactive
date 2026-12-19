@@ -2,30 +2,23 @@ using NOVR.MotionControls;
 
 var assertions = 0;
 void Check(bool condition, string label) { assertions++; if (!condition) throw new Exception(label); }
-Check(ThrottleIndicatorMath.InboardSide(.22f, -.24f) == 1, "Left throttle indicates toward pilot center");
-Check(ThrottleIndicatorMath.InboardSide(-.22f, .24f) == -1, "Mirrored throttle indicates toward pilot center");
-Check(ThrottleIndicatorMath.InboardOffset > .10f, "Rail clears fitted 16 cm housing by at least 2 cm");
-foreach (var value in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity, -1f, 0f })
-    Check(ThrottleIndicatorMath.Percent(value) == 0, "Invalid/negative commands cannot generate invalid captions");
-Check(ThrottleIndicatorMath.Percent(1.2f) == 100, "Overrange command clamps to 100 percent");
-Check(ThrottleIndicatorMath.Percent(.755f) == 76, "Percent rounds to nearest whole command");
-Check(ThrottleIndicatorMath.State(0, .8f, false, false) == "IDLE", "Idle readout");
-Check(ThrottleIndicatorMath.State(.5f, .8f, false, false) == "THR", "Cruise readout");
-Check(ThrottleIndicatorMath.State(ThrottleDetent.MilitaryCommand(.8f), .8f, false, false) == "MIL", "Dry-side military-power readout");
-Check(ThrottleIndicatorMath.State(.8f, .8f, false, false) == "AB", "Exact native AB boundary is not mislabeled MIL");
-Check(ThrottleIndicatorMath.State(.81f, .8f, false, false) == "AB", "Afterburner readout");
-Check(ThrottleIndicatorMath.State(1, 1, false, false) == "MAX", "Aircraft without afterburner never invents AB");
-Check(ThrottleIndicatorMath.State(.8f, -1, false, false) == "THR", "Unknown military threshold does not invent MIL");
-Check(ThrottleIndicatorMath.State(.8f, .8f, true, false) == "COLL", "Helicopter uses collective caption");
-Check(ThrottleIndicatorMath.State(.8f, .8f, true, true) == "HOVER", "Hover mode identifies command source");
-foreach (var travel in new[] { .05f, .12f, .22f })
+// The handle itself now supplies the position cue. Keep both the lever and
+// collective within their calibrated travel, including every MIL transition.
+foreach (var travel in new[] { .05f, .12f, .22f, .6f })
 {
-    var idle = ThrottleDetent.Position(0, .8f, travel);
-    var mil = ThrottleDetent.Position(.8f, .8f, travel);
-    var full = ThrottleDetent.Position(1, .8f, travel);
-    Check(Math.Abs(idle) < .000001f && Math.Abs(full - 1) < .000001f && mil > 0 && mil < 1, "MIL cursor is inside physical end stops");
-    Check(ThrottleIndicatorMath.Percent(ThrottleDetent.MilitaryCommand(.8f)) == 80 && ThrottleIndicatorMath.State(ThrottleDetent.MilitaryCommand(.8f), .8f, false, false) == "MIL",
-        "Readout remains actual command rather than rescaled travel percentage");
+    var last = -travel;
+    foreach (var step in Enumerable.Range(0, 101))
+    {
+        var command = step / 100f;
+        var position = ThrottleDetent.Position(command, .8f, travel);
+        var lever = FlightControlMath.ThrottleOffset(false, position, travel);
+        var collective = FlightControlMath.ThrottleOffset(true, command, travel);
+        Check(lever.forward > last && lever.height == 0f, "The lever must move straight forward through the detent.");
+        Check(MathF.Abs(collective.height - (command - .5f) * travel) < .000001f, "Collective follows vertical travel.");
+        if (step == 0 || step == 100)
+            Check(MathF.Abs(lever.forward - collective.height) < .000001f, "The lever reaches both physical stops.");
+        last = lever.forward;
+    }
 }
 foreach (var onset in new[] { .5f, .85f, .9f, .95f })
     foreach (var travel in new[] { .05f, .12f, .22f })
@@ -103,4 +96,4 @@ foreach (var engine in new object[]
     Check(MilitaryPower.Find(aircraft, out nativeOnset) == 1 && nativeOnset == 1,
         "Dry/invalid/ducted engines do not get a detent from a reused afterburner gauge alone");
 }
-Console.WriteLine($"Throttle indicator and native MIL boundary checks passed: {assertions} assertions.");
+Console.WriteLine($"Throttle travel and native MIL boundary checks passed: {assertions} assertions.");

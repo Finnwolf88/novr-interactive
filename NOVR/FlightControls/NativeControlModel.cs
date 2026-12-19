@@ -47,6 +47,7 @@ internal sealed class NativeControlModel : IDisposable
                     foreach (var source in Sources(cockpit, stick))
                         if (!sources.Contains(source))
                             sources.Add(source);
+            NativeControlSelection.LimitToPilotStick(sources, stick, aircraft.pilots?.Length ?? 0, aircraft.cockpitViewPoint);
             var collective = MotionFlightController.UsesLiftCollective(aircraft);
             var standardKey = NativeControlSelection.Source(stick, collective);
             var standard = StandardSource(standardKey, stick);

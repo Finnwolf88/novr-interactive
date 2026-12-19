@@ -112,6 +112,7 @@ namespace UnityEngine
         private readonly List<Transform> _children = new();
         public int childCount => _children.Count;
         public Transform GetChild(int index) => _children[index];
+        public void SetPositionAndRotation(Vector3 pos, Quaternion rot) => (position, rotation) = (pos, rot);
         public void SetParent(Transform? value)
         {
             parent?._children.Remove(this);
@@ -128,6 +129,7 @@ namespace UnityEngine
         public static Vector3 operator -(Vector3 a, Vector3 b) => From(a.Value - b.Value);
         public static Vector3 operator -(Vector3 value) => From(-value.Value);
         public float magnitude => Value.Length();
+        public float sqrMagnitude => Value.LengthSquared();
     }
     public readonly record struct Quaternion(float x, float y, float z, float w)
     {
@@ -159,6 +161,9 @@ namespace UnityEngine
     public static class Application
     {
         public static event Action? onBeforeRender;
+        public static event Action? quitting;
+        internal static int QuitSubscribers => quitting?.GetInvocationList().Length ?? 0;
+        internal static void Quit() => quitting?.Invoke();
         internal static int Subscribers => onBeforeRender?.GetInvocationList().Length ?? 0;
         internal static void Render() => onBeforeRender?.Invoke();
     }
@@ -210,7 +215,11 @@ namespace UnityEngine.Rendering.Universal
     public sealed class UniversalAdditionalCameraData : UnityEngine.Component
     {
         public CameraRenderType renderType;
+        public bool clearDepth = true;
         public bool renderPostProcessing;
+        public bool allowXRRendering;
+        public int RendererIndex = -1;
+        public void SetRenderer(int index) => RendererIndex = index;
         // Unity's defaults for a newly added component.
         public bool renderShadows = true;
         public CameraOverrideOption requiresDepthOption = CameraOverrideOption.UsePipelineSettings;
@@ -327,7 +336,28 @@ namespace UnityEngine.XR
     }
     public enum XRNode
     {
-        CenterEye = 2
+        CenterEye = 2, Head = 3
+    }
+    [Flags]
+    public enum InputTrackingState { None = 0, Position = 1, Rotation = 2 }
+    public static class CommonUsages
+    {
+        public static readonly bool isTracked = true;
+        public static readonly InputTrackingState trackingState = InputTrackingState.None;
+    }
+    public static class InputDevices
+    {
+        public static InputDevice Head = new();
+        public static InputDevice GetDeviceAtXRNode(XRNode node) =>
+            node == XRNode.Head ? Head : throw new Exception("Use the head for pose validity");
+    }
+    public sealed class InputDevice
+    {
+        public bool isValid = true, Tracked = true, ReportState = true;
+        public InputTrackingState State = InputTrackingState.Position | InputTrackingState.Rotation;
+        public bool TryGetFeatureValue(bool unused, out bool value) { value = Tracked; return true; }
+        public bool TryGetFeatureValue(InputTrackingState unused, out InputTrackingState value)
+        { value = State; return ReportState; }
     }
     public static class InputTracking
     {
@@ -348,6 +378,56 @@ namespace UnityEngine.XR
             RotationReads++;
             RotationNode = node;
             return Rotation;
+        }
+    }
+}
+
+public static class SceneSingleton<T> where T : class
+{
+    public static T? i;
+}
+namespace HarmonyLib
+{
+    [AttributeUsage(AttributeTargets.Class)]
+    public sealed class HarmonyPatch : Attribute
+    {
+        public HarmonyPatch(Type type, string methodName) { }
+        public HarmonyPatch(Type type, string methodName, Type[] signature) { }
+    }
+    [AttributeUsage(AttributeTargets.Method)]
+    public sealed class HarmonyPrefix : Attribute { }
+}
+public sealed class MessageUI
+{
+    public readonly List<string> Messages = new();
+    public void GameMessage(string message)
+    {
+        if (NOVR.VrUi.HudModeNotice.Prefix(this, message))
+            Messages.Add(message);
+    }
+}
+public sealed class GameplayUI
+{
+    public readonly MessageUI MessageUI = new();
+    public void GameMessage(string message) => MessageUI.GameMessage(message);
+}
+namespace NuclearOption.PhysicalHUD
+{
+    public enum HUDMode { LegacyCanvas, Physical3D }
+
+    public sealed class HUDModeManager : UnityEngine.MonoBehaviour
+    {
+        public HUDMode CurrentMode = HUDMode.Physical3D;
+        public readonly List<HUDMode> Changes = new();
+        public Action? BeforeNotice, OnModeChanged;
+        public void ToggleMode() => SetMode(CurrentMode == HUDMode.LegacyCanvas ? HUDMode.Physical3D : HUDMode.LegacyCanvas);
+        public void SetMode(HUDMode mode)
+        {
+            CurrentMode = mode;
+            BeforeNotice?.Invoke();
+            SceneSingleton<GameplayUI>.i?.GameMessage($"HUD Mode: {CurrentMode}");
+            Changes.Add(mode);
+            OnModeChanged?.Invoke();
         }
     }
 }

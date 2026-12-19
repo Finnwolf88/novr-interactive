@@ -69,7 +69,7 @@ internal sealed class NativeWheelMenuEntries : IDisposable
                 labelObject.transform.SetParent(parent, false);
                 labelObject.transform.localPosition = Position(Index + slot, degrees);
                 var text = labelObject.GetComponent<Text>();
-                text.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+                text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
                 text.fontSize = 14;
                 text.text = label + (slot == 2 ? "\nVIEW" : "\nMENU");
                 text.alignment = TextAnchor.MiddleCenter;

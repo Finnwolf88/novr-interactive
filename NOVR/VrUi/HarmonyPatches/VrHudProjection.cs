@@ -1,3 +1,4 @@
+using NOVR.VrCamera;
 using UnityEngine;
 
 namespace NOVR.VrUi.HarmonyPatches;
@@ -5,10 +6,7 @@ namespace NOVR.VrUi.HarmonyPatches;
 internal static class VrHudProjection
 {
     public const float HudDistance = 1000.0f;
-    private const float VrViewportHorizontalDegrees = 50.0f;
-    private const float VrViewportVerticalDegrees = 50.0f;
-    private const float VrViewportHalfHorizontalDegrees = VrViewportHorizontalDegrees * 0.5f;
-    private const float VrViewportHalfVerticalDegrees = VrViewportVerticalDegrees * 0.5f;
+    private const float EdgeDegrees = 25f;
 
     // Both camera poses, read once. A loop that places many symbols in one
     // call (every unit marker, each frame) captures this once instead of
@@ -17,7 +15,7 @@ internal static class VrHudProjection
     // frame, and a pose kept across calls would lag it.
     internal readonly struct HudView
     {
-        internal readonly Vector3 MainPosition, MainForward, HudPosition;
+        internal readonly Vector3 MainPosition, HudPosition;
         internal readonly Quaternion HudRotation;
         private readonly Quaternion _mainInverseRotation;
         private readonly Matrix4x4 _worldToMain;
@@ -26,7 +24,6 @@ internal static class VrHudProjection
         {
             var mainRotation = main.rotation;
             MainPosition = main.position;
-            MainForward = mainRotation * Vector3.forward;
             _mainInverseRotation = Quaternion.Inverse(mainRotation);
             _worldToMain = main.worldToLocalMatrix;
             HudPosition = hud.position;
@@ -46,29 +43,15 @@ internal static class VrHudProjection
             return true;
         }
 
-        internal bool TryProject(Vector3 worldPosition, out Vector3 hudPosition)
-        {
-            if (!IsFinite(worldPosition))
-            {
-                hudPosition = Vector3.zero;
-                return false;
-            }
-            var mainCameraLocal = _worldToMain.MultiplyPoint3x4(worldPosition);
-            if (!IsFinite(mainCameraLocal) || mainCameraLocal.z <= 0.0f || mainCameraLocal.sqrMagnitude <= Mathf.Epsilon)
-            {
-                hudPosition = Vector3.zero;
-                return false;
-            }
-            hudPosition = HudPosition + HudRotation * mainCameraLocal.normalized * HudDistance;
-            if (!IsFinite(hudPosition))
-            {
-                hudPosition = Vector3.zero;
-                return false;
-            }
-            return true;
-        }
+        // Unity normalizes lengths <= 1e-5 to zero. Reject those and
+        // overflowing squared lengths before placing an icon on the camera.
+        private static bool ValidDirection(Vector3 value) =>
+            value.sqrMagnitude is > 1e-10f and < float.PositiveInfinity;
 
-        internal bool TryProjectDirection(Vector3 worldPosition, out Vector3 hudPosition)
+        internal bool TryProject(Vector3 worldPosition, out Vector3 hudPosition) =>
+            TryProjectDirection(worldPosition, out hudPosition, forwardOnly: true);
+
+        internal bool TryProjectDirection(Vector3 worldPosition, out Vector3 hudPosition, bool forwardOnly = false)
         {
             if (!IsFinite(worldPosition))
             {
@@ -76,7 +59,7 @@ internal static class VrHudProjection
                 return false;
             }
             var mainCameraLocal = _worldToMain.MultiplyPoint3x4(worldPosition);
-            if (!IsFinite(mainCameraLocal) || mainCameraLocal.sqrMagnitude <= Mathf.Epsilon)
+            if ((forwardOnly && mainCameraLocal.z <= 0) || !ValidDirection(mainCameraLocal))
             {
                 hudPosition = Vector3.zero;
                 return false;
@@ -99,7 +82,7 @@ internal static class VrHudProjection
                 return false;
             }
             var directionToTarget = worldPosition - MainPosition;
-            if (!IsFinite(directionToTarget) || directionToTarget.sqrMagnitude <= Mathf.Epsilon)
+            if (!ValidDirection(directionToTarget))
             {
                 hudPosition = HudPosition + HudRotation * Vector3.forward * HudDistance;
                 return false;
@@ -111,8 +94,15 @@ internal static class VrHudProjection
                 mainCameraLocalDirection.y,
                 new Vector2(mainCameraLocalDirection.x, mainCameraLocalDirection.z).magnitude) * Mathf.Rad2Deg;
 
-            var horizontalRatio = targetYawDegrees / VrViewportHalfHorizontalDegrees;
-            var verticalRatio = targetPitchDegrees / VrViewportHalfVerticalDegrees;
+            // The world and overlay cameras both magnify projected slopes.
+            // Keep the compact edge arrow at the same apparent radius while
+            // zooming. Never move the actual target or the selection ray.
+            var zoom = VrCameraZoom.CurrentFactor;
+            var edge = zoom > 1.001f
+                ? Mathf.Atan(Mathf.Tan(EdgeDegrees * Mathf.Deg2Rad) / zoom) * Mathf.Rad2Deg
+                : EdgeDegrees;
+            var horizontalRatio = targetYawDegrees / edge;
+            var verticalRatio = targetPitchDegrees / edge;
             var ellipseDistance = Mathf.Sqrt(horizontalRatio * horizontalRatio + verticalRatio * verticalRatio);
             var screenEdge = mainCameraLocalDirection.z <= 0.0f || ellipseDistance > 1.0f;
 

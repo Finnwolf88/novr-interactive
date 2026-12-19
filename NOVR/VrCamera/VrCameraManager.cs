@@ -3,6 +3,7 @@ using System;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 #endif
 using System.Collections.Generic;
+using NuclearOption.Effects.VolumetricClouds;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
 
@@ -250,6 +251,14 @@ public class VrCameraManager : MonoBehaviour
         UniversalAdditionalCameraData? trackedData,
         global::CameraStateManager? rootStateManager)
     {
+        // Camera.CopyFrom does not copy components. The 0.35 render feature
+        // checks the rendering camera for this marker, including in multiplayer.
+        // Only mirror opted-in roots, leaving overlay and preview cameras alone.
+        if (rootCamera != null && trackedCamera != null &&
+            rootCamera.GetComponent<VolumetricCloudCamera>() != null &&
+            trackedCamera.GetComponent<VolumetricCloudCamera>() == null)
+            trackedCamera.gameObject.AddComponent<VolumetricCloudCamera>();
+
         _cachedRoot = rootCamera;
         _cachedTracked = trackedCamera;
         _cachedRootData = rootData;

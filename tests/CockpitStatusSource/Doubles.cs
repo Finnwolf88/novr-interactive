@@ -79,6 +79,7 @@ namespace UnityEngine
     }
     public class MonoBehaviour : Component
     {
+        public bool isActiveAndEnabled => gameObject.activeInHierarchy;
     }
     public sealed class GameObject : Object
     {
@@ -233,35 +234,19 @@ namespace UnityEngine
         public float width => size.x; public float height => size.y;
         public float xMax => min.x + size.x; public float yMax => min.y + size.y;
     }
-    public struct Bounds(Vector3 center, Vector3 size)
-    {
-        private Vector3 _min = center - size * .5f, _max = center + size * .5f;
-        public readonly Vector3 center => (_min + _max) * .5f;
-        public readonly Vector3 size => _max - _min;
-        public void Encapsulate(Vector3 p)
-        {
-            _min = new(Math.Min(_min.x, p.x), Math.Min(_min.y, p.y), Math.Min(_min.z, p.z));
-            _max = new(Math.Max(_max.x, p.x), Math.Max(_max.y, p.y), Math.Max(_max.z, p.z));
-        }
-    }
     public static class Mathf
     {
+        public static int Clamp(int a, int min, int max) => Math.Clamp(a, min, max);
+        public static int RoundToInt(float n) => (int)MathF.Round(n);
         public static float Min(float a, float b) => Math.Min(a, b);
         public static float Max(float a, float b) => Math.Max(a, b);
         public static float Abs(float value) => Math.Abs(value);
         public static float Sqrt(float value) => MathF.Sqrt(value);
     }
-    public record struct Color(float r, float g, float b, float a);
-    public sealed class Font : Object
+    public sealed class Sprite : Object { }
+    public record struct Color(float r, float g, float b, float a)
     {
-    }
-    public enum TextAnchor
-    {
-        MiddleRight
-    }
-    public static class Resources
-    {
-        public static T GetBuiltinResource<T>(string name) where T : new() => new();
+        public static readonly Color red = new(1,0,0,1), green = new(0,1,0,1), gray = new(.5f,.5f,.5f,1);
     }
     public static class Time
     {
@@ -292,39 +277,19 @@ namespace UnityEngine.UI
     }
     public sealed class Image : Graphic
     {
+        public UnityEngine.Sprite? sprite;
     }
     public sealed class Text : Graphic
     {
         public string text = "";
-        public UnityEngine.Font? font;
-        public int fontSize;
-        public UnityEngine.TextAnchor alignment;
+        public int fontSize = 12;
     }
 }
 namespace TMPro
 {
-    public class TMP_Text : UnityEngine.UI.Graphic
+    public sealed class TextMeshProUGUI : UnityEngine.UI.Graphic
     {
-        public string text = ""; public object? font, fontSharedMaterial; public float fontSize; public int maxVisibleLines;
-        public bool richText, enableWordWrapping; public TextOverflowModes overflowMode; public TextAlignmentOptions alignment;
-    }
-    public sealed class TextMeshProUGUI : TMP_Text
-    {
-    }
-    public enum TextOverflowModes
-    {
-        Ellipsis
-    }
-    public enum TextAlignmentOptions
-    {
-        TopLeft
-    }
-}
-namespace HarmonyLib
-{
-    public static class AccessTools
-    {
-        public static FieldInfo Field(Type type, string name) => type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!;
+        public string text = "";
     }
 }
 namespace UnityEngine.XR
@@ -336,76 +301,23 @@ namespace UnityEngine.XR
 }
 public sealed class Aircraft : UnityEngine.Object
 {
+    public WeaponManager weaponManager = new();
+    public CountermeasureManager countermeasureManager = new();
+    public PowerSupply? Power = new();
+    public PowerSupply? GetPowerSupply() => Power;
 }
 public sealed class FlightHud : UnityEngine.MonoBehaviour
 {
-    public UnityEngine.Transform statusAnchor = null!;
+    public UnityEngine.Transform HMDCenter = null!;
+    public UnityEngine.Transform HUDCenter = null!;
+    public UnityEngine.Transform GetHUDCenter() => HUDCenter;
 }
-public sealed class CombatHUD : UnityEngine.MonoBehaviour
-{
-    // The game parents one object per unit marker here.
-    public UnityEngine.Transform iconLayer = null!;
-}
-public sealed class StatusDisplay : UnityEngine.MonoBehaviour
-{
-    public bool enabled = true;
-}
-public class HUDApp : UnityEngine.MonoBehaviour
-{
-}
-public sealed class HUDAppManager : UnityEngine.MonoBehaviour
-{
-}
-public sealed class NozzleGauge : HUDApp
-{
-    private UnityEngine.Transform? inputPivot, nozzleIcon;
-    private UnityEngine.UI.Image[] fadeImages = Array.Empty<UnityEngine.UI.Image>();
-    private TMPro.TextMeshProUGUI? label;
-    internal void SetParts(UnityEngine.Transform input, UnityEngine.Transform diagram, TMPro.TextMeshProUGUI text)
-    {
-        inputPivot = input;
-        nozzleIcon = diagram;
-        label = text;
-        fadeImages = new[] { diagram.GetComponent<UnityEngine.UI.Image>() };
-    }
-}
-public sealed class WingAngleGauge : HUDApp
-{
-    private bool fade = true;
-    private UnityEngine.UI.Image[] fadeImages = Array.Empty<UnityEngine.UI.Image>();
-    private float[] imageAlphas = Array.Empty<float>();
-    private TMPro.TextMeshProUGUI? label;
-    internal bool NativeFade => fade;
-    internal void SetFadeGraphics(UnityEngine.UI.Image image, TMPro.TextMeshProUGUI text)
-    {
-        fadeImages = new[] { image };
-        imageAlphas = new[] { .8f };
-        label = text;
-    }
-}
-public sealed class CustomAxis1Gauge : HUDApp
-{
-}
-public sealed class AircraftActionsReport : UnityEngine.MonoBehaviour
-{
-    private TMPro.TextMeshProUGUI actionsText = null!; private UnityEngine.UI.Image background = null!;
-    internal void SetFields(TMPro.TextMeshProUGUI text, UnityEngine.UI.Image image)
-    {
-        actionsText = text;
-        background = image;
-    }
-    internal void NativeReport(string text, bool backplate)
-    {
-        actionsText.text = text;
-        background.enabled = backplate;
-    }
-}
-public sealed class AirbaseOverlay : UnityEngine.MonoBehaviour
-{
-    private TMPro.TextMeshProUGUI airbaseLabel = null!;
-    internal void SetLabel(TMPro.TextMeshProUGUI text) => airbaseLabel = text;
-    internal void NativeLabel(string text) => airbaseLabel.text = text;
-}
+public sealed class WeaponStatus : UnityEngine.MonoBehaviour { }
+public sealed class ChargeIndicator : UnityEngine.MonoBehaviour { }
+public sealed class NozzleGauge : UnityEngine.MonoBehaviour { }
+public sealed class StatusDisplay : UnityEngine.MonoBehaviour { }
+public sealed class AircraftActionsReport : UnityEngine.MonoBehaviour { }
+public sealed class AirbaseOverlay : UnityEngine.MonoBehaviour { }
 public static class SceneSingleton<T>
 {
     public static T? i;
@@ -423,25 +335,95 @@ namespace NOVR.VrUi.SpecialBehavior
 {
     internal sealed class CockpitHudWidgets
     {
-        internal static CockpitHudWidgets? Instance = new();
+        internal static CockpitHudWidgets Instance = new();
         internal bool Available = true;
-        internal static bool Visible = true;
-        internal static bool Editing;
-        internal static float TextScale = 1;
-        internal static float GetTextScale(string id) => TextScale;
-        internal static bool IsVisible(string id) => Instance?.Available == true && Visible;
+        internal bool Visible;
+        internal CockpitHudWidgets GetPose(string id) => this;
         internal static Aircraft? CurrentAircraft;
         internal static readonly Dictionary<string, UnityEngine.RectTransform> Slots = new();
         internal static readonly Dictionary<string, bool> Content = new();
         internal static bool TryGetContent(string id, out UnityEngine.RectTransform content) => Slots.TryGetValue(id, out content!);
         internal static void SetHasContent(string id, bool visible) => Content[id] = visible;
     }
-    internal static class CockpitAlerts
+}
+public static class PlayerSettings
+{
+    public static int hudWeapons;
+    public static float hudTextSize;
+}
+namespace NuclearOption.PhysicalHUD
+{
+    public enum HUDMode { LegacyCanvas, Physical3D }
+    public sealed class HUDModeManager : UnityEngine.MonoBehaviour
     {
-        internal static bool InRecovery;
+        public HUDMode CurrentMode;
     }
-    internal static class HudWidgetProfiles
-    {
-        internal static float SanitizeTextScale(float value) => float.IsFinite(value) ? Math.Clamp(value, .65f, 1.5f) : 1;
-    }
+}
+public sealed class HUDAppManager : UnityEngine.MonoBehaviour
+{
+    public Aircraft aircraft = null!;
+    public HUDApp[] apps = new[] { new HUDApp() };
+}
+public class HUDApp : UnityEngine.MonoBehaviour
+{
+    public void Refresh() => throw new Exception("Native refresh already owns its safety notifications.");
+    public void RefreshSettings() => throw new Exception("Native settings must remain untouched.");
+}
+public sealed class WeaponIndicator : HUDApp
+{
+    public UnityEngine.UI.Image weaponImage = null!;
+    public UnityEngine.UI.Text weaponName = null!, weaponAmmo = null!;
+}
+public sealed class CountermeasureIndicator : HUDApp
+{
+    public UnityEngine.UI.Image counterImage = null!;
+    public UnityEngine.UI.Text counterName = null!, counterAmmo = null!;
+}
+public sealed class PowerSupply
+{
+    public float Charge;
+    public float GetCharge() => Charge;
+}
+public sealed class WeaponManager
+{
+    public WeaponStation? currentWeaponStation;
+}
+public sealed class WeaponStation
+{
+    public int Ammo;
+    public bool Cargo, Safe;
+    public UnitCargo? CargoItem;
+    public WeaponInfo WeaponInfo = new();
+    public UnitCargo? GetNextCargo() => CargoItem;
+    public bool SafetyIsOn(Aircraft aircraft) => Safe;
+}
+public sealed class WeaponInfo
+{
+    public bool energy;
+    public string shortName = "", weaponName = "";
+    public UnityEngine.Sprite weaponIcon = new();
+}
+public sealed class UnitCargo
+{
+    public UnitDefinition shownDefinition = new();
+}
+public sealed class UnitDefinition
+{
+    public UnityEngine.Sprite friendlyIcon = new();
+    public string unitName = "";
+}
+public class Countermeasure
+{
+    public UnityEngine.Sprite displayImage = new();
+    public string displayName = "";
+}
+public sealed class FlareEjector : Countermeasure
+{
+    public int Ammo;
+    public int GetAmmo() => Ammo;
+}
+public sealed class CountermeasureManager
+{
+    public Countermeasure? Current;
+    public Countermeasure? GetActiveCountermeasure() => Current;
 }

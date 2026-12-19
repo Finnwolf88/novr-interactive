@@ -34,6 +34,7 @@ public class ModConfiguration
     public readonly ConfigEntry<float> FlightHudScale, InstrumentBrightness;
     public readonly ConfigEntry<float> MarkerScale, MarkerLabelScale, ReticleScale, WeaponHudScale;
     public readonly ConfigEntry<bool> SeatClearanceEnabled;
+    internal readonly ConfigEntry<bool> SeatedSetupComplete;
     public readonly ConfigEntry<float> SeatClearanceRadius;
     public readonly ConfigEntry<float> VrFarClipDistance;
     public readonly ConfigEntry<float> VrZoomMagnification;
@@ -51,6 +52,8 @@ public class ModConfiguration
         MotionControls = new MotionControls.MotionControlSettings(config);
         ControllerBindings = new MotionControls.ControllerBindings(config);
         CockpitAlerts = new VrUi.SpecialBehavior.CockpitAlertSettings(config);
+        SeatedSetupComplete = config.Bind("Comfort", "Seated Setup Complete", false,
+            "Shorten the menu hint after your first successful seated recenter. No headset coordinates are saved.");
         SeatClearanceEnabled = config.Bind("Comfort", "Head Clearance", true,
             "Clear an identifiable opaque seat around your head. Glass and unsupported cockpits stay unchanged.");
         SeatClearanceRadius = config.Bind("Comfort", "Head Clearance Radius", Comfort.SeatClearanceRange.Default,
@@ -66,19 +69,16 @@ public class ModConfiguration
         // build) so a saved true value from that build cannot keep it on.
         VrGameAntialiasing = config.Bind("VR View", "Game SMAA (Costly)", false,
             "Opt in: apply the game camera's post-process anti-aliasing (SMAA in the stock flight scene) to the VR view, on top of MSAA. It runs for each eye at full headset resolution and can cost a large share of the frame; NOVR renders without it by default.");
-        ShareEyeShadows = config.Bind("VR Performance", "Share Shadows Between Eyes", true,
-            "Draw the sun's shadow map once per frame and reuse it for the second eye, instead of once per eye. Saves the second submission of every shadow caster. Turn off if shadows flicker, shift or disappear in one eye.");
-        var shareShadowsDefaultApplied = config.Bind("VR Performance", "Share Shadows Default Applied", false,
-            "Enables shared eye shadows once for configurations created before it became the default, preserving any later opt-out.");
-        if (!shareShadowsDefaultApplied.Value)
-        {
-            ShareEyeShadows.Value = true;
-            shareShadowsDefaultApplied.Value = true;
-        }
-        HalfRateCockpitScreens = config.Bind("VR Performance", "Half-Rate Cockpit Screens", true,
-            "Alternate updating the cockpit's tactical screen and target camera across frames instead of rendering both every frame. Turn off if either screen looks choppy.");
-        HideDistantCloudsInVr = config.Bind("VR View", "Hide Distant Cloud Banks", true,
-            "Hide the game's ring of distant cloud meshes (10-40 km out) while in VR during single-player sessions, where it appears as a grey wall around the horizon. Inactive in multiplayer for weather parity; nearby clouds and the cloud layer are unchanged.");
+        // Preserve legacy preferences for rollback without applying the old
+        // default-on migration or activating unsupported Unity 2022 render hooks.
+        ShareEyeShadows = config.Bind("VR Performance", "Share Shadows Between Eyes", false,
+            "Saved preference only. The 0.35 preview lets the game render both eyes independently.");
+        HideDistantCloudsInVr = config.Bind("VR View", "Hide Distant Cloud Banks", false,
+            "Saved preference only. The 0.35 preview uses the game's weather in every session.");
+        // A 0.34 install wrote true by default. Require a fresh opt-in for the
+        // changed instrument cameras and leave the old key alone for rollback.
+        HalfRateCockpitScreens = config.Bind("VR Performance", "Half-Rate Cockpit Screens (0.35)", false,
+            "Alternate the tactical screen and target camera across frames. Leave off for full-rate instruments.");
         TargetCue = config.Bind("VR HUD", "Target Aim Cue", global::NOVR.MotionControls.TargetCueMode.Context,
             "Context shows the look-direction cue only near a selectable target that is not already in your target list. Pressing Select over empty space does not show it. Always keeps it visible during cockpit flight; Off hides it. Brightness follows the HUD instruments. Target diamonds and weapon sights are unchanged.");
         LookCue = new MotionControls.GazeCueSettings(config);

@@ -4,8 +4,11 @@
     <Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../NOVR/VrUi/ViewMenu/WristMenuMotion.cs" Link="WristMenuMotion.cs" />
+    <Compile Include="../../NOVR/FlightControls/FlightControlMath.cs" Link="FlightControlMath.cs" />
     <Compile Include="../../NOVR/Profiles/AircraftLayoutIdentity.cs" Link="AircraftLayoutIdentity.cs" />
     <Compile Include="../../NOVR/VrUi/Widgets/HudWidgetDefaultPlacement.cs" Link="HudWidgetDefaultPlacement.cs" />
+    <Compile Include="../../NOVR/VrUi/Widgets/StockHudLayout.cs" Link="StockHudLayout.cs" />
     <Compile Include="../../NOVR/VrUi/Widgets/HudWidgetProfiles.cs" Link="HudWidgetProfiles.cs" />
     <Compile Include="../../NOVR/VrUi/Widgets/HudWidgetCatalog.cs" Link="HudWidgetCatalog.cs" />
     <Compile Include="../../NOVR/VrUi/Widgets/HudWidgetShape.cs" Link="HudWidgetShape.cs" />

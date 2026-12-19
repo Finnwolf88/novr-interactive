@@ -28,6 +28,8 @@ internal static class ControlChecks
         }
         slider.Slider.value = .77f;
         check(writes == 1 && Math.Abs(saved - .77f) < .00001f && slider.Value.text == "77%", "A drag writes one bounded value and updates its readout");
+        slider.Slider.value = .772f;
+        check(writes == 1 && slider.Slider.value == saved, "A drag within the same step returns to the saved position without another write");
         slider.Slider.onValueChanged.Invoke(float.NaN);
         slider.Slider.onValueChanged.Invoke(float.PositiveInfinity);
         check(writes == 1 && saved < 1, "Malformed UI callbacks cannot poison a setting");

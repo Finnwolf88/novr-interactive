@@ -5,14 +5,27 @@ namespace NOVR.MotionControls;
 
 internal static class GazeCueRay
 {
-    internal static Vector3 Direction(Transform camera)
+    // Keep the original 3 m reference geometry for angular size and aim.
+    private static Vector3 ReferenceCentre => new(0,
+        ModConfiguration.Instance.LookCue.CanvasOffsetY * GazeCueSettings.CanvasScale,
+        GazeCueSettings.ViewDepthMeters);
+
+    internal static Vector3 Direction(Transform camera) =>
+        camera.TransformDirection(ReferenceCentre).normalized;
+
+    internal static void PlaceCanvas(Transform canvas, Transform camera, float distance = VrHudProjection.HudDistance)
     {
-        // Match the centre of GazeRingGraphic on its head-facing canvas. Use
-        // the same sanitized offset so adjusting the cue also adjusts aim.
-        var settings = ModConfiguration.Instance.LookCue;
-        var local = new Vector3(0, settings.CanvasOffsetY * GazeCueSettings.CanvasScale,
-            GazeCueSettings.ViewDepthMeters);
-        return camera.TransformDirection(local).normalized;
+        // Stay attached through the pose driver's before-render update. The
+        // visible offset ring must lie on the same sphere as the designator
+        // and markers in *both* eyes, including at non-zero vertical angles.
+        if (canvas.parent != camera)
+        {
+            canvas.SetParent(camera, false);
+            canvas.localRotation = Quaternion.identity;
+        }
+        var scale = distance / ReferenceCentre.magnitude;
+        canvas.localPosition = Vector3.forward * (GazeCueSettings.ViewDepthMeters * scale);
+        canvas.localScale = Vector3.one * (GazeCueSettings.CanvasScale * scale);
     }
 
     internal static void AlignDesignator(Transform designator, Transform camera) =>

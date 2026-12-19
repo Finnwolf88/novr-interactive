@@ -14,6 +14,26 @@ void Throws(Action action, string contains)
     catch (InvalidOperationException error) { Check(error.Message.Contains(contains), "Preserve lifecycle exception"); }
 }
 
+var recovery = new VrSessionRecovery();
+recovery.Started(0);
+Check(!recovery.Due(1.9f), "Startup grace");
+foreach (int state in new[] { 2, 3, 4, 5, 6 })
+    Check(recovery.Inspect(state, true, state) == VrSessionRecovery.Action.None, "Normal XR state stays up");
+Check(recovery.Inspect(7, false, 0) == VrSessionRecovery.Action.None &&
+    recovery.Inspect(8, true, 4) == VrSessionRecovery.Action.None, "Ignore transient display restarts");
+for (int i=0;i<3;i++)
+{
+    var now = 10f + i * 6;
+    recovery.Started(now);
+    Check(recovery.Inspect(now + 2, true, 7) == VrSessionRecovery.Action.None, "Loss debounce");
+    Check(recovery.Inspect(now + 4, true, 7) == (i < 2 ? VrSessionRecovery.Action.Retry : VrSessionRecovery.Action.WaitForPilot), "Bound repeated recovery");
+}
+recovery.Started(30);
+Check(recovery.Inspect(64, true, 5) == VrSessionRecovery.Action.None, "Stable session clears recovery history");
+Check(recovery.Inspect(65, false, 0) == VrSessionRecovery.Action.None &&
+    recovery.Inspect(67, false, 0) == VrSessionRecovery.Action.Retry, "Stopped display can restart");
+Check(recovery.Inspect(69, true, 8) == VrSessionRecovery.Action.WaitForPilot, "Intentional runtime exit stays closed");
+
 var basic = new ControlledToggler { SetupResult = false };
 basic.SetVrEnabled(false);
 Check(basic.Setups == 0 && basic.Disables == 0, "Initial off request does not initialize or disable an absent session");
@@ -133,6 +153,26 @@ manager.ToggleVr();
 Check(actual.activeLoader == loader && loader.Initializes == 2 && loader.Starts == 2, "Public toggle path re-enables the same OpenXR loader");
 manager.ToggleVr();
 Check(!Application.runInBackground && actual.activeLoader == null, "Public manager disable restores normal background policy");
+
+{
+    Application.platform = RuntimePlatform.LinuxPlayer;
+    var windows = UnityEngine.XR.OpenXR.OpenXRSettings.Instance;
+    windows.ProfilesEnabled = false;
+    windows.renderMode = UnityEngine.XR.OpenXR.OpenXRSettings.RenderMode.SinglePassInstanced;
+    var linuxManager = new VrTogglerManager();
+    var linuxSettings = XRManagerSettings.Last!;
+    var linuxLoader = linuxSettings.activeLoader!;
+    Check(linuxLoader is LinuxPlayerLoader && linuxLoader.Starts == 1, "Native player starts LinuxXR");
+    Check(!windows.ProfilesEnabled && windows.renderMode == UnityEngine.XR.OpenXR.OpenXRSettings.RenderMode.SinglePassInstanced,
+        "Native startup leaves UnityOpenXR configuration alone");
+    linuxManager.ToggleVr();
+    Check(!Application.runInBackground && linuxSettings.activeLoader == null && linuxLoader.Deinitializes == 1,
+        "LinuxXR releases its subsystems when switched off");
+    linuxManager.ToggleVr();
+    Check(linuxSettings.activeLoader == linuxLoader && linuxLoader.Starts == 2, "Re-enable the same native loader");
+    linuxManager.ToggleVr();
+    Application.platform = RuntimePlatform.WindowsPlayer;
+}
 
 // A headset that is not ready at launch must not abort startup: the manager
 // records why, stays usable, and a later attempt succeeds.

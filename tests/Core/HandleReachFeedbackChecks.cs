@@ -25,6 +25,20 @@ internal static class HandleReachFeedbackChecks
             assert(!gate.Update(true, false, .2f, .12f, 3));
             assert(gate.Update(true, false, .1f, .12f, 3.1f));
         });
+        check("Tracking recovery or a menu closing over a parked hand gives no extra reach pulse", () =>
+        {
+            var gate = new HandleReachFeedback();
+            assert(gate.Update(true, false, .1f, .15f, 0));
+            for (var i = 1; i < 20; i++)
+            {
+                assert(!gate.Update(false, false, 0f, .15f, i));
+                assert(!gate.Update(true, false, .1f, .15f, i + .1f));
+            }
+            gate.Reset(requireExit: true);
+            assert(!gate.Update(true, false, .1f, .15f, 21));
+            assert(!gate.Update(true, false, .19f, .15f, 22));
+            assert(gate.Update(true, false, .15f, .15f, 23));
+        });
         check("Handle reach cues reset on invalid tracking and remain independent per hand", () =>
         {
             var left = new HandleReachFeedback();
@@ -35,7 +49,9 @@ internal static class HandleReachFeedbackChecks
             assert(!right.Update(true, false, .1f, .12f, 2));
             assert(!left.Update(true, false, float.NaN, .12f, 3));
             assert(!left.Update(true, false, .1f, 0, 3));
-            assert(left.Update(true, false, .1f, .12f, 4));
+            assert(!left.Update(true, false, .1f, .12f, 4));
+            assert(!left.Update(true, false, .16f, .12f, 5));
+            assert(left.Update(true, false, .1f, .12f, 6));
             left.Reset();
             assert(left.Update(true, false, .1f, .12f, 0));
         });

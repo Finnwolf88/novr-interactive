@@ -1,7 +1,24 @@
+using System;
 using System.IO;
 
 internal static class PayloadFile
 {
+    // The preloader and plugin compile this helper into separate assemblies.
+    // Share only the current Mono domain's discovery state. A restarted player
+    // gets a new domain, even when it inherits its parent's environment.
+    private const string NativeStagedKey = "deltawing.novr.NativePayloadStaged";
+
+    internal static void MarkNativeStaged() => AppDomain.CurrentDomain.SetData(NativeStagedKey, true);
+
+    internal static bool ConsumeNativeStaged()
+    {
+        var domain = AppDomain.CurrentDomain;
+        if (domain.GetData(NativeStagedKey) is not true)
+            return false;
+        domain.SetData(NativeStagedKey, null);
+        return true;
+    }
+
     // Unity/BepInEx can map managed assemblies before patcher initialization.
     // Do not attempt to overwrite a mapped DLL when the payload is already installed.
     internal static bool CopyIfChanged(string source, string destination)

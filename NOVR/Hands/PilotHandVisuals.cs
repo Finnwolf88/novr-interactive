@@ -14,6 +14,8 @@ internal sealed class PilotHandVisuals : MonoBehaviour
     private Aircraft? _aircraft;
     private Transform? _root;
     private PilotSleeves? _sleeves;
+    private SkinnedMeshRenderer? _sleeveSource;
+    private bool _triedSleeves;
     private readonly RiggedGlove?[] _gloves = new RiggedGlove?[2];
     private readonly FreeHandStabilizer[] _handStabilizers =
     {
@@ -33,11 +35,11 @@ internal sealed class PilotHandVisuals : MonoBehaviour
         2 or 3 => _instance._sleeves?.Renderer(index - 2),
         _ => null
     };
-    internal static Vector3 TouchPoint(bool left, ControllerSample sample, Transform tracking, bool fingertip = false)
-    {
-        var glove = _instance?._gloves[left ? 0 : 1];
-        return glove != null ? glove.FreeTouchPoint(sample, fingertip) : tracking.TransformPoint(sample.Position);
-    }
+    internal static Vector3 TrackingTouchPoint(bool left, ControllerSample sample, bool fingertip = false) =>
+        _instance?._gloves[left ? 0 : 1]?.TrackingTouchPoint(sample, fingertip) ?? sample.Position;
+
+    internal static Vector3 TouchPoint(bool left, ControllerSample sample, Transform tracking, bool fingertip = false) =>
+        tracking.TransformPoint(TrackingTouchPoint(left, sample, fingertip));
 
     internal static Quaternion HandRotation(bool left, ControllerSample sample, Transform tracking) => _instance?._gloves[left ? 0 : 1]?.Root.rotation ?? tracking.rotation * sample.Rotation;
     internal static Quaternion FreeHandRotation(bool left, ControllerSample sample, Transform tracking) => tracking.rotation * FreeHandPose.Rotation(sample, ModConfiguration.Instance.MotionControls.FreeHandAngles(left));
@@ -113,11 +115,13 @@ internal sealed class PilotHandVisuals : MonoBehaviour
         _root.gameObject.SetActive(true);
         ResetStabilizationAfterRecenter();
 
-        _sleeves?.Resize(settings.SleeveThickness.Value);
         var controls = MotionFlightController.Instance;
         var armsEnabled = settings.PilotArms.Value;
+        if (armsEnabled && !_triedSleeves && _sleeveSource != null)
+            CreateSleeves(_sleeveSource);
         if (armsEnabled && _sleeves != null)
         {
+            _sleeves.Resize(settings.SleeveThickness.Value);
             var lean = PilotTorsoMath.Lean(PoseVector(NOVRHeadsetData.Translation - NOVRHeadsetData.TranslationAnchor));
             var torsoHead = _root.TransformPoint(
                 NOVRHeadsetData.TranslationAnchor + CockpitProfiles.SeatOffset + new Vector3(lean.X, lean.Y, lean.Z));
@@ -126,7 +130,7 @@ internal sealed class PilotHandVisuals : MonoBehaviour
         }
 
         for (var side = 0; side < 2; side++)
-            UpdateHand(side, controls, armsEnabled);
+            UpdateHand(side, controls, armsEnabled, camera.transform);
     }
 
     private void ResetStabilizationAfterRecenter()
@@ -143,14 +147,14 @@ internal sealed class PilotHandVisuals : MonoBehaviour
         }
     }
 
-    private void UpdateHand(int side, MotionFlightController? controls, bool armsEnabled)
+    private void UpdateHand(int side, MotionFlightController? controls, bool armsEnabled, Transform view)
     {
         var left = side == 0;
         var sample = TrackedControllers.Read(left);
         Pose? attachment = null;
         var stick = false;
         var collective = false;
-        if (controls != null && controls.TryGetHeldHandPose(left, out var gripPose, out stick, out collective))
+        if (controls != null && controls.TryGetTrackingGripPose(left, out var gripPose, out stick, out collective))
             attachment = gripPose;
         Pose? cornerPinch = null;
         var pointing = false;
@@ -163,7 +167,7 @@ internal sealed class PilotHandVisuals : MonoBehaviour
             stick = collective = pointing = false;
             cornerPinch = new Pose(corner, cornerRotation);
         }
-        else if (!attachment.HasValue && (CockpitHudWidgets.AppearancePointing(left) || CockpitMapInteraction.Pointing(left)))
+        else if (!attachment.HasValue && CockpitHudWidgets.AppearancePointing(left))
         {
             // Inline sliders use direct fingertip contact. Extend the
             // index without anchoring or moving the tracked wrist.
@@ -180,7 +184,7 @@ internal sealed class PilotHandVisuals : MonoBehaviour
             _handStabilizers[side].Apply(_gloves[side]!.Root, freelyTracked, Time.unscaledDeltaTime);
         }
         _sleeves?.Update(side, _gloves[side]!.Root, sample.Valid, armsEnabled,
-            attachment.HasValue && collective, _gloves[side]!.TransitionProgress);
+            attachment.HasValue && collective, _gloves[side]!.TransitionProgress, view);
     }
 
     private void Create(Aircraft aircraft, Transform tracking)
@@ -198,6 +202,7 @@ internal sealed class PilotHandVisuals : MonoBehaviour
             .OrderBy(r => Vector3.Distance(
                 r.bones.First(b => b != null && b.name == "head").position, aircraft.cockpitViewPoint.position))
             .FirstOrDefault();
+        _sleeveSource = source;
         var material = source?.sharedMaterial;
         if (material == null)
             material = _fallback = CockpitMaterials.Opaque("NOVR fallback glove", new Color(.12f, .14f, .12f));
@@ -210,52 +215,74 @@ internal sealed class PilotHandVisuals : MonoBehaviour
         };
         if (source != null)
         {
-            var sourceBones = source.bones ?? Array.Empty<Transform>();
-            var mesh = source.sharedMesh;
-            var weights = mesh.boneWeights;
-            var uv = PilotMeshData.ReadUv(mesh);
-            for (var side = 0; side < 2; side++)
-            {
-                var suffix = side == 0 ? "_L" : "_R";
-                var hand = Array.FindIndex(sourceBones, b => b != null && b.name == "hand" + suffix);
-                var min = new Vector2(1, 1);
-                var max = Vector2.zero;
-                var found = false;
-                if (hand >= 0 && weights != null && weights.Length == uv.Length)
-                {
-                    for (var i = 0; i < uv.Length; i++)
-                        if (Weight(weights[i], hand) > .8f)
-                        {
-                            min = Vector2.Min(min, uv[i]);
-                            max = Vector2.Max(max, uv[i]);
-                            found = true;
-                        }
-                }
-
-                if (found)
-                {
-                    var margin = (max - min) * .12f;
-                    patches[side] = Rect.MinMaxRect(min.x + margin.x, min.y + margin.y, max.x - margin.x, max.y - margin.y);
-                }
-            }
-
+            // Some imported pilots discard CPU mesh data. Keep the existing
+            // bounded GPU readback, but a missing channel must not hide gloves.
             try
             {
-                var sleeves = new PilotSleeves(_root, source, _materials, weights ?? Array.Empty<BoneWeight>(), uv);
-                if (sleeves.Count > 0)
-                    _sleeves = sleeves;
-                else
-                    sleeves.Dispose();
+                var sourceBones = source.bones ?? Array.Empty<Transform>();
+                var mesh = source.sharedMesh;
+                var weights = mesh.boneWeights;
+                var uv = PilotMeshData.ReadUv(mesh);
+                for (var side = 0; side < 2; side++)
+                {
+                    var suffix = side == 0 ? "_L" : "_R";
+                    var hand = Array.FindIndex(sourceBones, b => b != null && b.name == "hand" + suffix);
+                    var min = new Vector2(1, 1);
+                    var max = Vector2.zero;
+                    var found = false;
+                    if (hand >= 0 && weights != null && weights.Length == uv.Length)
+                    {
+                        for (var i = 0; i < uv.Length; i++)
+                            if (Weight(weights[i], hand) > .8f)
+                            {
+                                min = Vector2.Min(min, uv[i]);
+                                max = Vector2.Max(max, uv[i]);
+                                found = true;
+                            }
+                    }
+
+                    if (found)
+                    {
+                        var margin = (max - min) * .12f;
+                        patches[side] = Rect.MinMaxRect(min.x + margin.x, min.y + margin.y, max.x - margin.x, max.y - margin.y);
+                    }
+                }
             }
             catch (Exception e)
             {
-                Debug.LogWarning("[NOVR] Pilot sleeves unavailable; tracked gloves remain available: " + e.Message);
+                patches[0] = patches[1] = new Rect(0, 0, 1, 1);
+                material = _fallback ??= CockpitMaterials.Opaque("NOVR fallback glove", new Color(.12f, .14f, .12f));
+                _sleeveSource = null;
+                Debug.LogWarning("[NOVR] Pilot mesh unavailable. Using fallback gloves. " + e.Message);
             }
         }
 
         for (var side = 0; side < 2; side++)
             _gloves[side] = new RiggedGlove(side == 0, _root, _materials.Glove(material, patches[side]), patches[side]);
-        Debug.Log("[NOVR] Rigged Valve gloves ready; pilot material=" + material.name + ", sleeve renderers=" + (_sleeves?.Count ?? 0) + ". Controller grip/trigger pose fingers; no finger-tracking claim.");
+        Debug.Log("[NOVR] Rigged Valve gloves ready; pilot material=" + material.name + ". Sleeves load on request.");
+    }
+
+    private void CreateSleeves(SkinnedMeshRenderer source)
+    {
+        // Opting in never tears down the gloves or resets a live grasp. With
+        // sleeves off, skip mesh extraction, copied bones and fabric jobs.
+        _triedSleeves = true;
+        try
+        {
+            var mesh = source.sharedMesh;
+            if (mesh == null || _root == null || _materials == null)
+                return;
+            var sleeves = new PilotSleeves(_root, source, _materials,
+                mesh.boneWeights ?? Array.Empty<BoneWeight>(), PilotMeshData.ReadUv(mesh));
+            if (sleeves.Count > 0)
+                _sleeves = sleeves;
+            else
+                sleeves.Dispose();
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[NOVR] Optional sleeves unavailable. Gloves remain active. " + e.Message);
+        }
     }
 
     private static ArmPoseMath.Vector PoseVector(Vector3 value) => new(value.x, value.y, value.z);
@@ -326,6 +353,8 @@ internal sealed class PilotHandVisuals : MonoBehaviour
 
         _sleeves?.Dispose();
         _sleeves = null;
+        _sleeveSource = null;
+        _triedSleeves = false;
         _materials?.Dispose();
         _materials = null;
         if (_fallback != null)

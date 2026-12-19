@@ -7,6 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../NOVR/Input/ControllerButtonNames.cs" Link="ControllerButtonNames.cs" />
     <Compile Include="../../NOVR/Input/TrackedControllers.cs" Link="TrackedControllers.cs" />
     <Compile Include="../../NOVR/Input/ControllerHardwareProfile.cs" Link="ControllerHardwareProfile.cs" />
     <Compile Include="../../NOVR/VrUi/Controllers/ControllerModelFamily.cs" Link="ControllerModelFamily.cs" />

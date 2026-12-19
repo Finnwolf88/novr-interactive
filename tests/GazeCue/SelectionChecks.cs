@@ -17,6 +17,17 @@ internal static class SelectionChecks
             return CandidateChecks.Hud(marker);
         }
         var hud = Fresh(out var marker);
+        foreach (var booting in new[] { true, false })
+        {
+            BootHandler.IsBooting = booting;
+            hud.drawUnitMarkers = booting;
+            var before = hud.targetDesignator.transform.position;
+            check(!NOVR.MotionControls.TargetCueCandidates.Nearby(hud) &&
+                  GazeTargetSelectionPatch.Prefix(hud, false) && GazeTargetSelectionPatch.Prefix(hud, true) &&
+                  hud.SelectedCalls.Count == 0 && hud.targetDesignator.transform.position == before,
+                  booting ? "Native ignition owns target input during boot" : "Physical HUD keeps native target markers and selection");
+        }
+        hud = Fresh(out marker);
         var offset = CandidateChecks.Marker(new Vector3(70, 0, 1000));
         hud.Add(offset);
         check(!GazeTargetSelectionPatch.Prefix(hud, false), "VR cockpit single selection suppresses native priority fallback");
@@ -118,6 +129,10 @@ internal static class SelectionChecks
         check(designator.transform.position == lastPosition && designator.transform.rotation == lastRotation, "missing HUD camera leaves designator untouched");
         APIBus.CockpitHudCamera = camera;
         camera.transform.position = new Vector3(1, 2, 3);
+        UnityEngine.XR.XRSettings.enabled = false;
+        update.Invoke(designator, null);
+        check(designator.transform.position == lastPosition, "desktop designator remains under native ownership even if the VR camera still exists");
+        UnityEngine.XR.XRSettings.enabled = true;
         NOUIManager.I = null;
         update.Invoke(designator, null);
         check(designator.transform.position == lastPosition, "missing UI manager does not update an orphaned designator");

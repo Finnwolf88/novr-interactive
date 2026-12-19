@@ -4,6 +4,8 @@
     <Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../NOVR/Rendering/VrShaderWarmup.cs" Link="VrShaderWarmup.cs" />
+    <Compile Include="../../NOVR/FlightControls/CockpitMaterials.cs" Link="CockpitMaterials.cs" />
     <Compile Include="../../NOVR/Hands/PilotHandUiDepth.cs" Link="PilotHandUiDepth.cs" />
     <Compile Include="../../NOVR/FlightControls/FlightControlUiDepth.cs" Link="FlightControlUiDepth.cs" />
   </ItemGroup>

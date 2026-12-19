@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -13,15 +12,7 @@ internal sealed class HudReadability : MonoBehaviour
     private Image? _backplate;
     private HudCanvasGroupLease? _group;
     private bool _secondary;
-    private bool _sourcesMoved;
-    private float _readabilityAlpha = 1f;
     private ThreatList? _threats;
-
-    // Every panel made readable, in the order added, with a counter that
-    // moves whenever the list does. Add is the only place one is created, so
-    // nothing needs to search the HUD for them.
-    internal static readonly List<HudReadability> Panels = new();
-    internal static int PanelsVersion { get; private set; }
 
     internal static void Add(Transform panel, bool secondary)
     {
@@ -29,11 +20,6 @@ internal sealed class HudReadability : MonoBehaviour
         if (behavior == null)
             behavior = panel.gameObject.AddComponent<HudReadability>();
         behavior._secondary = secondary;
-        if (Panels.Contains(behavior))
-            return;
-        Panels.RemoveAll(known => known == null);
-        Panels.Add(behavior);
-        PanelsVersion++;
     }
 
     private void Awake()
@@ -58,13 +44,6 @@ internal sealed class HudReadability : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (_sourcesMoved)
-        {
-            if (_backplate != null)
-                _backplate.enabled = false;
-            _group?.Apply(0);
-            return;
-        }
         var config = ModConfiguration.Instance;
         var camera = APIBus.CockpitHudCamera;
         if (camera != null)
@@ -76,34 +55,16 @@ internal sealed class HudReadability : MonoBehaviour
             transform.localScale = _baseScale * (config.HudPanelScale.Value * ratio);
         }
         var incomingMissile = _secondary && _threats != null && _threats.transform.childCount > 0;
-        // The lower-left source container also held the minimized map. Once
-        // that map moves, retain native threat/text fallbacks without its empty
-        // 400px square backing plate. Active native missile warnings may still
-        // use contrast when the compact warning view cannot replace them.
+        // The map moves to its own slot. Native missile warnings stay here,
+        // with full native alpha even when the rest of the panel is dimmed.
         var mapMoved = _secondary && CockpitHudWidgets.Owns("map") && GetComponentInChildren<DynamicMap>(true) == null;
-        var nativeThreats = incomingMissile && !CockpitAlerts.Active;
         if (_backplate != null)
-            _backplate.enabled = config.HudContrast.Value &&
-            !(_secondary && CockpitAlerts.Active) &&
-            (!mapMoved || nativeThreats);
-        _readabilityAlpha = _secondary && config.HudDeclutter.Value && !incomingMissile ? 0.15f : 1f;
-        _group?.Apply(_readabilityAlpha);
-    }
-
-    internal void SetWidgetSourcesMoved(bool moved)
-    {
-        _sourcesMoved = moved;
-        if (moved && _backplate != null)
-            _backplate.enabled = false;
-        if (isActiveAndEnabled)
-            _group?.Apply(moved ? 0 : _readabilityAlpha);
-        else
-            _group?.Restore();
+            _backplate.enabled = config.HudContrast.Value && (!mapMoved || incomingMissile);
+        _group?.Apply(_secondary && config.HudDeclutter.Value && !incomingMissile ? .15f : 1f);
     }
 
     private void OnDisable()
     {
-        _sourcesMoved = false;
         _group?.Restore();
         if (_backplate != null)
             _backplate.enabled = false;

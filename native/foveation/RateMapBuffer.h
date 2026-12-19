@@ -27,38 +27,46 @@ public:
         const bool recreate = !valid_ || width != width_ || height != height_;
         if (recreate) pixels_.resize(std::size_t(width) * height);
 
-        // Compute the X contribution once per column, retaining precisely the
-        // same closest-tile-point arithmetic as RateAt. No per-update heap work.
-        std::array<float, 16384 / TileSize> xDistanceSquared;
-        for (std::uint32_t x = 0; x < width; ++x)
-        {
-            const float left = float(x * TileSize) / pattern.width;
-            const float right = float(std::min((x + 1) * TileSize, pattern.width)) / pattern.width;
-            const float dx = 2.f * (std::clamp(pattern.centerX, left, right) - pattern.centerX);
-            xDistanceSquared[x] = dx * dx;
-        }
+        // Along each axis the tile distances decrease towards the center.
+        // Start at each vertical edge and walk inwards. The exact inner and
+        // outer spans can only grow, so each horizontal frontier visits each
+        // column at most once per sweep. Compare squared distances just like
+        // RateAt, including partial edge tiles and exact boundary equality.
+        Distances xs, ys;
+        const auto cx = DistancesFor(xs, pattern.width, width, pattern.centerX);
+        const auto cy = DistancesFor(ys, pattern.height, height, pattern.centerY);
         const float innerSquared = pattern.innerRadius * pattern.innerRadius;
         const float outerSquared = pattern.outerRadius * pattern.outerRadius;
-        for (std::uint32_t y = 0; y < height; ++y)
+
+        for (unsigned side = 0; side < 2; ++side)
         {
-            const float top = float(y * TileSize) / pattern.height;
-            const float bottom = float(std::min((y + 1) * TileSize, pattern.height)) / pattern.height;
-            const float dy = 2.f * (std::clamp(pattern.centerY, top, bottom) - pattern.centerY);
-            const float ySquared = dy * dy;
-            for (std::uint32_t x = 0; x < width; ++x)
+            Span inner{cx, cx}, outer{cx, cx};
+            const auto count = side ? height - cy : cy;
+            for (std::uint32_t i = 0; i < count; ++i)
             {
-                const float radiusSquared = xDistanceSquared[x] + ySquared;
-                const std::uint8_t rate = radiusSquared <= innerSquared ? 0
-                    : radiusSquared <= outerSquared ? 1 : 2;
-                auto& previous = pixels_[std::size_t(y) * width + x];
-                if (!recreate && previous == rate) continue;
-                previous = rate;
-                result.left = std::min(result.left, x);
+                const auto y = side ? height - i - 1 : i;
+                Row next{Expand(outer, xs, width, ys[y], outerSquared),
+                         Expand(inner, xs, width, ys[y], innerSquared)};
+                auto& old = rows_[y];
+                if (!recreate)
+                {
+                    // Nested regions cannot change membership in opposite
+                    // directions. The union of the two differences gives the
+                    // exact dirty bounds even when the regions are disjoint.
+                    const bool outerChanged = IncludeChange(result, old.outer, next.outer);
+                    const bool innerChanged = IncludeChange(result, old.inner, next.inner);
+                    if (!outerChanged && !innerChanged) continue;
+                }
+                old = next;
+                auto* row = pixels_.data() + std::size_t(y) * width;
+                std::fill_n(row, width, 2);
+                if (next.outer.right) std::fill(row + next.outer.left, row + next.outer.right, 1);
+                if (next.inner.right) std::fill(row + next.inner.left, row + next.inner.right, 0);
                 result.top = std::min(result.top, y);
-                result.right = std::max(result.right, x + 1);
                 result.bottom = std::max(result.bottom, y + 1);
             }
         }
+        if (recreate) { result.left = 0; result.right = width; }
         result.kind = recreate ? RateMapUpdate::Recreate
             : result.right > result.left && result.bottom > result.top ? RateMapUpdate::Upload
             : RateMapUpdate::Unchanged;
@@ -73,6 +81,44 @@ public:
         pattern_ = {}; width_ = height_ = 0; valid_ = false;
     }
 private:
+    static constexpr std::size_t MaxTiles = 16384 / TileSize;
+    using Distances = std::array<float, MaxTiles>;
+    struct Span { std::uint32_t left, right; };
+    struct Row { Span outer, inner; };
+    std::array<Row, MaxTiles> rows_{};
+
+    static std::uint32_t DistancesFor(Distances& distances, std::uint32_t pixels,
+        std::uint32_t tiles, float center)
+    {
+        std::uint32_t nearest = 0;
+        for (std::uint32_t i = 0; i < tiles; ++i)
+        {
+            const float lo = float(i * TileSize) / pixels;
+            const float hi = float(std::min((i + 1) * TileSize, pixels)) / pixels;
+            const float d = 2.f * (std::clamp(center, lo, hi) - center);
+            distances[i] = d * d;
+            if (distances[i] < distances[nearest]) nearest = i;
+        }
+        return nearest;
+    }
+
+    static Span Expand(Span& cursor, const Distances& x, std::uint32_t width, float y, float radius)
+    {
+        while (cursor.left && x[cursor.left - 1] + y <= radius) --cursor.left;
+        while (cursor.right < width && x[cursor.right] + y <= radius) ++cursor.right;
+        return cursor.left < cursor.right ? cursor : Span{width, 0};
+    }
+
+    static bool IncludeChange(RateMapUpdate& result, Span a, Span b)
+    {
+        if (a.left == b.left && a.right == b.right) return false;
+        const auto left = a.left == b.left ? std::min(a.right, b.right) : std::min(a.left, b.left);
+        const auto right = a.right == b.right ? std::max(a.left, b.left) : std::max(a.right, b.right);
+        result.left = std::min(result.left, left);
+        result.right = std::max(result.right, right);
+        return true;
+    }
+
     std::vector<std::uint8_t> pixels_;
     Pattern pattern_{};
     std::uint32_t width_ = 0, height_ = 0;

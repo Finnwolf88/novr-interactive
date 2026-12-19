@@ -12,6 +12,7 @@ internal static class HudWidgetDefaultPlacementChecks
                 foreach (var rotation in new[] { Quaternion.identity, Quaternion.Euler(0, 90, 0), Quaternion.Euler(-22, 137, 17) })
                 {
                     var actual = HudWidgetDefaultPlacement.AtHead(center);
+                    check(!actual["weapons"].Visible, "Seated placement keeps the weapons panel hidden");
                     var seatedWorld = CockpitWidgetSpace.ToWorld(origin, rotation, center);
                     foreach (var id in HudWidgetProfiles.Ids)
                     {
@@ -61,6 +62,14 @@ internal static class HudWidgetDefaultPlacementChecks
         check(!gate.Observe(true, Vector3.zero, 50, 22), "Returning tracking does not reuse elapsed lost-tracking time");
         check(!gate.Observe(true, new Vector3(float.NaN, 0, 0), 50.2f, 23), "Nonfinite position cannot initialize a layout");
         check(!gate.Observe(true, new Vector3(float.PositiveInfinity, 0, 0), 50.3f, 24), "Infinite position is rejected too");
+
+        check(!gate.Observe(true, new Vector3(.01f, 0, 0), 60, 30), "Begin a fresh seated window");
+        check(!gate.Observe(true, new Vector3(-.01f, 0, 0), 60.05f, 31), "Tremor within the settle radius is acceptable");
+        check(!gate.Observe(true, new Vector3(.02f, 0, 0), 60.06f, 31), "A duplicate render callback cannot add another sample");
+        check(gate.Observe(true, new Vector3(0, .009f, 0), 60.16f, 32), "New seat settles on distinct frames");
+        Near(gate.SettledHead, new Vector3(0, .003f, 0), "Average removes lateral tremor and limits last-frame vertical error");
+        gate.Reset();
+        Near(gate.SettledHead, Vector3.zero, "No residual offset survives calibration reset");
 
         var file = Path.Combine(directory, "seated-default-layout.cfg");
         var profiles = new HudWidgetProfiles(new ConfigFile(file, false) { SaveOnConfigSet = false });

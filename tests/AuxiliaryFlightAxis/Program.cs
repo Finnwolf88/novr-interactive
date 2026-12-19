@@ -1,6 +1,7 @@
 using System.Reflection;
 using NOVR.MotionControls;
-using NOVR.VrUi.SpecialBehavior;
+using UnityEngine;
+using UnityEngine.XR;
 
 var passed = 0;
 void Check(bool condition, string reason)
@@ -19,7 +20,6 @@ float Dispatch(Rewired.Player player, string action, float native)
 }
 MotionFlightController Create(params object[] systems)
 {
-    CockpitMapInteraction.ReserveLeft = CockpitMapInteraction.ReserveRight = false;
     var motion = new MotionFlightController();
     motion.Configure(new Aircraft { Components = systems });
     MotionFlightController.Instance = motion;
@@ -52,14 +52,11 @@ foreach (var wing in new SwingWingController[] { new SwingWingController(), new 
     {
         motion.SetLeftHanded(leftHanded);
         motion.SetHand(.8f);
-        CockpitMapInteraction.ReserveLeft = !leftHanded;
-        CockpitMapInteraction.ReserveRight = leftHanded;
-        Check(motion.AuxiliaryAxis == 0, "Map ownership blocks wing sweep on either role-relative throttle hand.");
-        CockpitMapInteraction.ReserveLeft = leftHanded;
-        CockpitMapInteraction.ReserveRight = !leftHanded;
-        Check(motion.AuxiliaryAxis == -1, "Wing sweep remains inverted when only the other hand is reserved.");
+        Check(motion.AuxiliaryAxis == -1, "Forward always extends wings for either throttle hand.");
+        motion.SetHand(-.8f);
+        Check(motion.AuxiliaryAxis == 1, "Backward always sweeps the wings for either throttle hand.");
+        motion.SetHand(.8f);
     }
-    CockpitMapInteraction.ReserveLeft = CockpitMapInteraction.ReserveRight = false;
     motion.Configure(new Aircraft { Components = new object[] { new DuctedFan() } });
     Check(motion.AuxiliaryAxis == 1, "Switching from swept wings to pusher fans clears inversion.");
 }
@@ -96,14 +93,9 @@ Check(current.AuxiliaryAxis == 1, "Aircraft replacement clears old nozzle restri
 foreach (var leftHanded in new[] { false, true })
 {
     current.SetLeftHanded(leftHanded);
-    CockpitMapInteraction.ReserveLeft = !leftHanded;
-    CockpitMapInteraction.ReserveRight = leftHanded;
-    Check(current.AuxiliaryAxis == 0, "Map ownership blocks the role-relative throttle thumbstick.");
-    CockpitMapInteraction.ReserveLeft = leftHanded;
-    CockpitMapInteraction.ReserveRight = !leftHanded;
-    Check(current.AuxiliaryAxis == 1, "Map ownership of the other hand cannot block the throttle thumbstick.");
+    Check(current.AuxiliaryAxis == 1, "Either throttle hand can control pusher fans with the map visible.");
+    Check(Dispatch(GameManager.playerInput, "Custom Axis 1", 0) == 1, "The held throttle routes both handedness profiles.");
 }
-CockpitMapInteraction.ReserveLeft = CockpitMapInteraction.ReserveRight = false;
 
 foreach (var value in new[] { 0f, .3499f, -.3499f, float.NaN, float.PositiveInfinity, float.NegativeInfinity })
 {
@@ -153,6 +145,80 @@ ControlInputs Fly(float strength = 1)
     return (inputs.throttle, (float)args[4]);
 }
 bool Near(float a, float b) => Math.Abs(a - b) < .0001f;
+
+// 0.35 reads the mouse position back from the HUD before adding native axes.
+var beforeAxes = typeof(PilotMotionInputPatch).GetNestedType("Axes", BindingFlags.NonPublic)!
+    .GetMethod("Prefix", BindingFlags.Static | BindingFlags.NonPublic)!.CreateDelegate<Action>();
+var mousePrefix = typeof(PilotMotionInputPatch).GetNestedType("MouseStick", BindingFlags.NonPublic)!
+    .GetMethod("Prefix", BindingFlags.Static | BindingFlags.NonPublic)!;
+var offset = new Vector3(80, -40, 0);
+Vector3 MoveMouse()
+{
+    object[] args = { offset };
+    mousePrefix.Invoke(null, args);
+    return (Vector3)args[0];
+}
+XRSettings.enabled = true;
+Check(MoveMouse() == offset, "Before configuration is ready the mouse is untouched.");
+var config = NOVR.ModConfiguration.Current = new();
+config.MotionControls.Enabled.Value = true;
+beforeAxes(); // Flight HUD not yet created.
+var hud = SceneSingleton<FlightHud>.i = new FlightHud { virtualJoystickPos = null };
+beforeAxes();
+Check(hud.Writes == 0, "No HUD update while its indicator is missing.");
+var indicator = hud.virtualJoystickPos = new() { localPosition = offset };
+beforeAxes();
+Check(hud.Writes == 1 && indicator.localPosition == Vector3.zero, "A stale mouse offset clears even during Free Look.");
+beforeAxes();
+Check(hud.Writes == 1, "A centered stick needs no extra HUD updates.");
+MotionFlightController.Instance = current;
+current.StickHeld = true;
+current.Pitch = .75f;
+current.Roll = -.45f;
+Check(MoveMouse() == Vector3.zero && Fly() is { pitch: .75f, roll: -.45f, yaw: .1f },
+    "An accidental mouse movement cannot draw a vector or replace a held stick.");
+current.StickHeld = false;
+Check(MoveMouse() == Vector3.zero && Fly() is { pitch: .1f, roll: .1f, yaw: .1f },
+    "Releasing the stick leaves hardware axes available without reviving mouse steering.");
+current.FlightActive = false;
+Check(MoveMouse() == Vector3.zero, "Suspending the handles cannot accumulate a new offset.");
+indicator.localPosition = offset;
+config.MotionControls.Enabled.Value = false;
+beforeAxes();
+Check(MoveMouse() == offset && indicator.localPosition == offset, "Motion controls off restores native mouse flight.");
+XRSettings.enabled = false;
+config.MotionControls.Enabled.Value = true;
+beforeAxes();
+Check(MoveMouse() == offset && indicator.localPosition == offset, "Desktop play keeps the native mouse deflection.");
+SceneSingleton<FlightHud>.i = null;
+NOVR.ModConfiguration.Current = null;
+
+// Reproduce 0.35's first-throttle check on a cold spawn.
+var seed = typeof(PilotMotionInputPatch).GetNestedType("Throttle", BindingFlags.NonPublic)!
+    .GetMethod("Prefix", BindingFlags.Static | BindingFlags.NonPublic)!;
+var cold = MotionFlightController.Instance = new MotionFlightController();
+float Seed(float command, bool collective = false, bool booted = false, float strength = 1)
+{
+    cold.Throttle = command;
+    object[] args = { pilot, collective, strength, booted, -9f };
+    seed.Invoke(null, args);
+    return (float)args[4];
+}
+Check(Seed(0) == -9 && Seed(float.NaN) == -9 && Seed(.5f, booted: true) == -9 &&
+      Seed(.5f, strength: .1f) == -9, "Idle, invalid, booted and G-LOC states do not trigger startup.");
+cold.ThrottleHeld = false;
+Check(Seed(.5f) == -9, "Hands off leaves the physical throttle in control of startup.");
+cold.ThrottleHeld = true;
+foreach (var negative in new[] { true, false })
+foreach (var inverted in new[] { true, false })
+{
+    PlayerSettings.throttleUseNegative = negative;
+    PlayerSettings.invertCollective = inverted;
+    var raw = Seed(.3f, true);
+    var native = negative ? .5f * (raw + 1f) : raw;
+    Check(Near(inverted ? 1f - native : native, .3f), "Native boot observes the VR grip through the normal throttle conversion.");
+}
+PlayerSettings.throttleUseNegative = PlayerSettings.invertCollective = false;
 var suspended = new MotionFlightController { FlightActive = false, StickHeld = true, ThrottleHeld = true, Pitch = -1, Roll = -1, Throttle = 1 };
 MotionFlightController.Instance = suspended;
 ExternalFlightInput.Active = ExternalFlightInput.Flying = true;

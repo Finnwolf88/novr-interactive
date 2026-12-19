@@ -94,6 +94,18 @@ internal static class LayoutChecks
             }
         Console.WriteLine("PASS production layout context loss and component disable cancel edits without changing flight-control mode or saved positions");
 
+        using (var f = new Fixture(true))
+        {
+            f.Layout.BeginUnified();
+            Check(f.Profiles.SelectSlot(2) && !f.Layout.CanSaveUnified,
+                "Changing slots before the next update invalidates a pending save");
+            f.Layout.FinishUnified(false);
+            f.Layout.BeginUnified();
+            f.Aircraft.definition.jsonKey = "changed-identity";
+            Check(!f.Layout.CanSaveUnified, "Late aircraft definition replacement invalidates the old preview");
+            f.Layout.FinishUnified(false);
+        }
+
         foreach (var initialMode in new[] { false, true })
             foreach (var save in new[] { false, true })
             {

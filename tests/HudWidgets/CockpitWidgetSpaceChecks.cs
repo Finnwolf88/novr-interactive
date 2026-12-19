@@ -63,6 +63,20 @@ internal static class CockpitWidgetSpaceChecks
                 }
             }
 
+        var distant = new Vector3(100000, -75000, 84000);
+        var handOffset = new Vector3(.1513f, -.2367f, .3245f);
+        foreach (var rig in new[] { Vector3.zero, distant })
+        {
+            var bank = Quaternion.Euler(-19, 72, 34);
+            var eyeOffset = new Vector3(.125f, -.25f, .0625f);
+            var space = new CockpitWidgetSpace(rig + eyeOffset, bank, rig);
+            var delta = space.ToRigVector(handOffset);
+            Near(delta, eyeOffset + bank * handOffset, "Panel projection retains millimetre details far from the world origin");
+            Near(space.FromRigVector(delta), handOffset, "The fingertip returns to the same panel coordinates after an origin shift");
+            Near(space.ToRigVector(handOffset + new Vector3(.001f, 0, 0)) - delta, bank * new Vector3(.001f, 0, 0),
+                "A 1 mm adjustment survives distant banked flight");
+        }
+
         void Near(Vector3 a, Vector3 b, string label) => check((a - b).magnitude < .00003f, label);
         void Length(Vector3 value, float expected, string label) => check(MathF.Abs(value.magnitude - expected) < .00003f, label);
     }

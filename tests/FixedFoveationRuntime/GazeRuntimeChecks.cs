@@ -144,7 +144,7 @@ internal static class GazeRuntimeChecks
         {
             f.Tick();
             FixedFoveationRuntime.SetEyeTracking(true);
-            check(FixedFoveationRuntime.EyeTrackingStatus.Contains("foveation is Off"),
+            check(FixedFoveationRuntime.EyeTrackingStatus.Contains("Foveation is Off"),
                 "Gaze preference does not imply that shading reduction is enabled.");
             var view = f.World();
             view.cameraData.xr.ThrowViewRead = true;

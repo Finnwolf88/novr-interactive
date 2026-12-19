@@ -22,21 +22,35 @@ namespace UnityEngine
 namespace HarmonyLib
 {
     [AttributeUsage(AttributeTargets.Class)]
-    public sealed class HarmonyPatch(Type type, string method, Type[] arguments) : Attribute
+    public sealed class HarmonyPatch(Type type, string method, params Type[] arguments) : Attribute
     {
         public (Type, string, Type[]) Target { get; } = (type, method, arguments);
     }
     [AttributeUsage(AttributeTargets.Method)]
-    public sealed class HarmonyPostfix : Attribute
+    public sealed class HarmonyPrefix : Attribute { }
+    [AttributeUsage(AttributeTargets.Method)]
+    public sealed class HarmonyTranspiler : Attribute { }
+    public sealed class CodeInstruction(System.Reflection.Emit.OpCode code, object arg)
     {
+        public System.Reflection.Emit.OpCode opcode = code;
+        public object operand = arg;
     }
 }
 namespace Rewired
 {
     public sealed class Player
     {
+        public bool Physical;
+        public bool GetButton(string name) => Physical;
+        public bool GetButtonDown(string name) => Physical;
+        public bool GetButtonUp(string name) => Physical;
+        public bool GetButtonTimedPressDown(string name, float time) => Physical;
+        public bool GetButtonTimedPressUp(string name, float time) => Physical;
+        public bool GetButtonTimedPressUp(string name, float time, float expiry) => Physical;
     }
 }
+public sealed class PilotPlayerState { }
+public sealed class ExtraUiInput { }
 namespace NuclearOption.Networking
 {
     public sealed class Player
@@ -62,8 +76,28 @@ public sealed class TargetCam
     public int Cancelled;
     public void CancelTarget() => Cancelled++;
 }
+public sealed class Unit { }
+public sealed class WeaponInfo { public bool gun; }
+public sealed class WeaponStation
+{
+    public WeaponInfo WeaponInfo = new();
+    public int Shots, Turrets;
+    public bool Safe, Loaded = true;
+    public bool SafetyIsOn(Aircraft aircraft) => Safe;
+    public bool Ready() => Loaded;
+    public int TurretCount() => Turrets;
+    public void Fire(Aircraft aircraft, Unit? target) => Shots++;
+}
+public sealed class WeaponManager
+{
+    public WeaponStation? currentWeaponStation;
+    public void Fire() { }
+}
 public sealed class Aircraft
 {
+    public bool remoteSim;
+    public WeaponManager weaponManager = new();
+    public List<WeaponStation> weaponStations = new();
     public bool disabled;
     public TargetCam? targetCam;
 }
@@ -131,12 +165,20 @@ public sealed class MapOptions
 }
 public sealed class DynamicMap
 {
+    public bool Commanding;
     public static bool mapMaximized, AllowedToOpen = true;
     public int Opens, Closes;
     public void Minimize() { mapMaximized = false; Closes++; }
     public void Maximize() { if (AllowedToOpen) { mapMaximized = true; Opens++; } }
     public int IconsCleared;
     public void DeselectAllIcons() => IconsCleared++;
+}
+namespace NOVR.VrUi.HarmonyPatches
+{
+    internal static class ControllerMapPatch
+    {
+        internal static bool HasCommandSelection(DynamicMap? map) => map?.Commanding == true;
+    }
 }
 public sealed class RadialMenuMain
 {
@@ -146,6 +188,7 @@ public sealed class RadialMenuMain
 }
 public sealed class CombatHUD
 {
+    public bool HasTargets = true;
     public Aircraft? aircraft;
     public int LastCleared, AllCleared, AllClearedWithAudio;
     public void DeselectLast() => LastCleared++;
@@ -169,14 +212,6 @@ namespace NOVR.VrUi.SpecialBehavior
     public static class CockpitHudWidgets
     {
         public static bool Editing;
-    }
-    public static class CockpitMapInteraction
-    {
-        public static bool Reserved;
-        public static void UpdateNavigation()
-        {
-        }
-        public static bool ReservesButton(bool left, NOVR.MotionControls.ControllerButton button, bool frame) => Reserved;
     }
 }
 namespace NOVR.VrCamera

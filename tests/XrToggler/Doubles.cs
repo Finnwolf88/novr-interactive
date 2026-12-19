@@ -12,8 +12,10 @@ namespace UnityEngine
             return new T();
         }
     }
+    public enum RuntimePlatform { WindowsPlayer, LinuxPlayer }
     public static class Application
     {
+        public static RuntimePlatform platform = RuntimePlatform.WindowsPlayer;
         public static bool runInBackground;
     }
     public class MonoBehaviour
@@ -49,6 +51,10 @@ namespace UnityEngine
         public static void Box(Rect _, string __, GUIStyle ___) { }
         public static bool Button(Rect _, string __, GUIStyle ___) => false;
     }
+}
+namespace NOVR.VrTogglers
+{
+    internal sealed class LinuxPlayerLoader : UnityEngine.XR.Management.XRLoader { }
 }
 namespace NOVR.Compatibility
 {

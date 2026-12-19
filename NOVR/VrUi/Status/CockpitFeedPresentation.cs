@@ -27,12 +27,12 @@ internal static class CockpitFeedPresentation
     internal static CockpitFeedMode Choose(bool enabled, bool playing, bool unobstructed,
         bool cockpitReady, bool hadCockpit, bool lostCockpit, bool spectatorReady = false)
     {
-        if (!enabled || !playing)
+        // Keep owning the source during recovery, but do not pin a second
+        // notification panel over chat, a respawn screen or the full map.
+        if (!enabled || !playing || !unobstructed)
             return CockpitFeedMode.Native;
         if (hadCockpit && lostCockpit)
             return CockpitFeedMode.Recovery;
-        if (!unobstructed)
-            return CockpitFeedMode.Native;
         if (cockpitReady)
             return CockpitFeedMode.Cockpit;
         return spectatorReady ? CockpitFeedMode.Spectator : CockpitFeedMode.Native;

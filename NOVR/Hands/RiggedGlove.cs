@@ -32,26 +32,19 @@ internal sealed class RiggedGlove : IDisposable
     private readonly Transform[] _bones;
     private readonly Quaternion[] _open, _closed, _fs20Throttle, _fs20Stick, _throttleThumb, _stickThumb, _stickThumbPress, _stickTrigger, _fireTouch, _firePress, _cornerPinch;
     private readonly Quaternion[] _collective, _collectiveThumb, _collectiveTrigger;
-    private enum FingerGroup
-    {
-        None,
-        Thumb,
-        Index,
-        Grasping
-    }
-
-    private readonly FingerGroup[] _fingers;
+    private readonly HandArticulation _hand = new();
     private readonly Mesh _mesh;
     private bool _disposed;
     private readonly bool _left;
-    private float _grip, _trigger, _thumb, _thumbContact, _indexContact, _triggerPressure;
+    private float _thumbContact, _indexContact, _triggerPressure;
     private bool _wasFittedStick;
     private readonly Quaternion[] _animatedStickThumb = new Quaternion[3];
     private const float AttachmentEntrySeconds = .12f, AttachmentReleaseSeconds = .09f;
+    private static readonly Vector3 Palm = new(0, -.019f, .043f);
     private readonly Quaternion[] _attachmentFromBones;
-    private Vector3 _attachmentFromPosition;
-    private Quaternion _attachmentFromRotation;
-    private float _attachmentEntryTime, _attachmentTransitionSeconds;
+    private Vector3 _palmOffset, _clearance;
+    private Quaternion _rotationOffset;
+    private float _transitionElapsed, _unwrap;
     private enum AttachmentKind
     {
         Free,
@@ -63,13 +56,13 @@ internal sealed class RiggedGlove : IDisposable
     }
 
     private AttachmentKind _attachmentKind;
-    private bool _hasRenderedPose, _transitioning;
+    private bool _hasRenderedPose, _transitioning, _fitted;
     private Vector3 _lastTrackedPosition;
     private Quaternion _lastTrackedRotation;
     internal bool IsTransitioning => _transitioning;
     internal float TransitionProgress { get; private set; } = 1;
 
-    private readonly Vector3 _indexRest;
+    private readonly Vector3 _indexRest, _pinchMidpoint;
     internal static Asset Load(bool left)
     {
         var index = left ? 0 : 1;
@@ -105,7 +98,6 @@ internal sealed class RiggedGlove : IDisposable
             _fs20Stick = new Quaternion[_bones.Length];
             _throttleThumb = new Quaternion[_bones.Length];
             _stickThumb = new Quaternion[_bones.Length];
-            _fingers = new FingerGroup[_bones.Length];
             _fireTouch = new Quaternion[_bones.Length];
             _firePress = new Quaternion[_bones.Length];
             _stickTrigger = new Quaternion[_bones.Length];
@@ -123,7 +115,10 @@ internal sealed class RiggedGlove : IDisposable
                 t.SetParent(b.parent < 0 ? Root : _bones[b.parent], false);
                 t.localPosition = V(b.position, 0);
                 _bones[i] = t;
-                bind[i] = t.worldToLocalMatrix * Root.localToWorldMatrix;
+                // The mesh binds with identity rotation and unit scale. Keep
+                // the inverse bind in glove space even at distant spawns.
+                var localBind = Matrix4x4.TRS(t.localPosition * -1f, Quaternion.identity, Vector3.one);
+                bind[i] = b.parent < 0 ? localBind : localBind * bind[b.parent];
                 _open[i] = Q(asset.open[i]);
                 _closed[i] = Q(asset.fist[i]);
                 _fs20Throttle[i] = Fs20HandPoses.Joint(i, false, left, _open[i], _closed[i]);
@@ -141,15 +136,21 @@ internal sealed class RiggedGlove : IDisposable
                     _fireTouch[i] = Fs20HandPoses.FireButtonJoint(i, left, _open[i], _closed[i], false);
                     _firePress[i] = Fs20HandPoses.FireButtonJoint(i, left, _open[i], _closed[i], true);
                 }
-
-                _fingers[i] = b.name.Contains("thumb") ? FingerGroup.Thumb :
-                    b.name.Contains("index") ? FingerGroup.Index :
-                    b.name.Contains("finger") ? FingerGroup.Grasping : FingerGroup.None;
             }
 
             for (var i = 0; i < _bones.Length; i++)
                 _bones[i].localRotation = _open[i];
-            _indexRest = Root.InverseTransformPoint(_bones[GloveBones.IndexTip].position);
+            // Both contact points are fixed by the authored poses. Building
+            // them through world coordinates loses millimetres at map scale.
+            Vector3 Tip(int joint, Quaternion[] pose)
+            {
+                var point = Vector3.zero;
+                for (var i = joint; i >= 0; i = asset.bones[i].parent)
+                    point = _bones[i].localPosition + pose[i] * point;
+                return point;
+            }
+            _indexRest = Tip(GloveBones.IndexTip, _open);
+            _pinchMidpoint = (Tip(GloveBones.ThumbTip, _cornerPinch) + Tip(GloveBones.IndexTip, _cornerPinch)) * .5f;
             var vertices = new Vector3[asset.vertices.Length / 3];
             var weights = new BoneWeight[vertices.Length];
             var uv = new Vector2[vertices.Length];
@@ -204,7 +205,7 @@ internal sealed class RiggedGlove : IDisposable
         }
     }
 
-    private Quaternion BaseJointPose(int bone, bool pinching, bool fittedCollective, bool fitted, bool stick)
+    private Quaternion BaseJointPose(int bone, bool pinching, bool fittedCollective, bool fitted, bool stick, bool held, bool pointing, bool collective)
     {
         if (pinching)
             return _cornerPinch[bone];
@@ -212,32 +213,30 @@ internal sealed class RiggedGlove : IDisposable
             return _collective[bone];
         if (fitted)
             return stick ? _fs20Stick[bone] : _fs20Throttle[bone];
-        var curl = _fingers[bone] switch
-        {
-            FingerGroup.Thumb => _thumb,
-            FingerGroup.Index => _trigger,
-            FingerGroup.Grasping => _grip,
-            _ => 0
-        };
+        var curl = held ? HandArticulation.HandleCurl(bone, stick, collective, _triggerPressure, _thumbContact)
+            : _hand.Curl(bone, pointing, false, _triggerPressure);
         return Quaternion.Slerp(_open[bone], _closed[bone], curl);
     }
 
     // Compute interaction points from the real tracked pose, even when the
     // rendered glove is pinching a widget corner. Visual attachment never feeds
     // back into the input used to move or release that corner.
-    internal Vector3 FreeTouchPoint(ControllerSample sample, bool fingertip)
+    internal Vector3 TrackingTouchPoint(ControllerSample sample, bool fingertip)
     {
         var settings = ModConfiguration.Instance.MotionControls;
         var offset = settings.FreeHandOffset(_left);
         var angles = settings.FreeHandAngles(_left);
-        var tip = fingertip ? _indexRest : new Vector3(0, -.019f, .043f);
-        return Root.parent.TransformPoint(sample.Position + sample.Rotation * offset + FreeHandPose.Rotation(sample, angles) * tip);
+        var tip = fingertip ? _indexRest : Palm;
+        return sample.Position + sample.Rotation * offset + FreeHandPose.Rotation(sample, angles) * tip;
     }
+
+    internal Vector3 FreeTouchPoint(ControllerSample sample, bool fingertip) =>
+        Root.parent.TransformPoint(TrackingTouchPoint(sample, fingertip));
 
     internal void ResetAttachmentTransition()
     {
         _attachmentKind = AttachmentKind.Free;
-        _hasRenderedPose = _transitioning = false;
+        _hasRenderedPose = _transitioning = _fitted = false;
         _wasFittedStick = false;
         TransitionProgress = 1;
     }
@@ -253,6 +252,7 @@ internal sealed class RiggedGlove : IDisposable
         return pointing ? AttachmentKind.Pointing : AttachmentKind.Free;
     }
 
+    // The hand sample and both contact sockets are in tracking space.
     internal void Pose(ControllerSample sample, Pose? attachment, bool stick, bool collective, Pose? cornerPinch = null, bool pointing = false)
     {
         Root.gameObject.SetActive(sample.Valid);
@@ -268,37 +268,38 @@ internal sealed class RiggedGlove : IDisposable
         var trackedRotation = FreeHandPose.Rotation(sample, angles);
         // Do not animate through a tracking teleport or stale-frame recovery.
         // Seat/recenter changes also reset this state through PilotHandVisuals.
-        if (_hasRenderedPose && ((sample.Position - _lastTrackedPosition).sqrMagnitude > .18f * .18f || Quaternion.Angle(sample.Rotation, _lastTrackedRotation) > 55 || Time.unscaledDeltaTime > .1f))
+        var dt = Time.unscaledDeltaTime;
+        if (_hasRenderedPose && (!FlightControlMath.IsFinite(dt) || dt < 0f || dt > .1f ||
+            (sample.Position - _lastTrackedPosition).sqrMagnitude > .18f * .18f ||
+            Quaternion.Angle(sample.Rotation, _lastTrackedRotation) > 55))
             ResetAttachmentTransition();
         var held = attachment.HasValue;
         var pinching = cornerPinch.HasValue;
+        var fitted = held && !collective && !pinching && MotionControlVisuals.HasFittedHandle(stick);
+        var fittedCollective = held && collective && !stick && !pinching && MotionControlVisuals.HasFittedCollective;
         var attachmentKind = ChooseAttachment(pinching, held, stick, collective, pointing);
-        if (attachmentKind != _attachmentKind)
+        var previous = _attachmentKind;
+        var changed = attachmentKind != previous || _fitted != (fitted || fittedCollective);
+        Pose from = default;
+        if (changed)
         {
             _attachmentKind = attachmentKind;
+            _fitted = fitted || fittedCollective;
             _transitioning = _hasRenderedPose;
-            var attaching = attachmentKind is AttachmentKind.Stick or AttachmentKind.Throttle or
-                AttachmentKind.Collective or AttachmentKind.CornerPinch;
-            _attachmentTransitionSeconds = attaching ? AttachmentEntrySeconds : AttachmentReleaseSeconds;
             if (_transitioning)
             {
-                // Capture the actual last rendered pose, including free-hand
-                // stabilization. Tracking-local coordinates travel with the
-                // aircraft, so acquisition/release never leaves the wrist trailing it.
-                _attachmentFromPosition = Root.localPosition;
-                _attachmentFromRotation = Root.localRotation;
+                // Include stabilization or any partially completed release.
+                from = new Pose(Root.localPosition, Root.localRotation);
                 for (var i = 0; i < _bones.Length; i++)
                     _attachmentFromBones[i] = _bones[i].localRotation;
-                _attachmentEntryTime = Time.unscaledTime;
             }
         }
 
-        var fitted = held && !collective && !pinching && MotionControlVisuals.HasFittedHandle(stick);
-        var fittedCollective = held && collective && !stick && !pinching && MotionControlVisuals.HasFittedCollective;
         if (cornerPinch.HasValue)
         {
             var socket = cornerPinch.Value;
-            Root.SetPositionAndRotation(socket.position - socket.rotation * new Vector3(0, -.019f, .043f), socket.rotation);
+            Root.localRotation = socket.rotation;
+            Root.localPosition = socket.position - socket.rotation * _pinchMidpoint;
         }
         else if (held)
         {
@@ -308,13 +309,22 @@ internal sealed class RiggedGlove : IDisposable
             // Collective cuffs point up and inboard toward the shoulder; rolling
             // around the handle axis preserves the finger wrap as it is lifted.
             var grip = attachment!.Value;
-            var rotation = grip.rotation * (stick ? Quaternion.Euler(0, 0, _left ? 90 : -90) : collective ? Quaternion.Euler(0, 0, _left ? 60 : -60) * Quaternion.Euler(0, _left ? -90 : 90, 0) : Quaternion.Euler(8, 0, 0));
-            if (fittedCollective)
-                Root.SetPositionAndRotation(grip.position + grip.rotation * CollectiveHandPoses.Wrist(_left), grip.rotation * CollectiveHandPoses.Rotation(_left));
-            else if (fitted)
-                Root.SetPositionAndRotation(grip.position + grip.rotation * Fs20HandPoses.Wrist(stick, _left), grip.rotation * (stick ? Fs20HandPoses.StickRotation(_left) : Quaternion.identity));
+            if (fittedCollective || fitted)
+            {
+                var wrist = fittedCollective ? CollectiveHandPoses.Wrist(_left) : Fs20HandPoses.Wrist(stick, _left);
+                var turn = fittedCollective ? CollectiveHandPoses.Rotation(_left) :
+                    stick ? Fs20HandPoses.StickRotation(_left) : Quaternion.identity;
+                Root.localPosition = grip.position + grip.rotation * wrist;
+                Root.localRotation = grip.rotation * turn;
+            }
             else
-                Root.SetPositionAndRotation(grip.position - rotation * new Vector3(0, -.019f, .043f), rotation);
+            {
+                var turn = stick ? Quaternion.Euler(0, 0, _left ? 90 : -90) :
+                    collective ? Quaternion.Euler(0, 0, _left ? 60 : -60) * Quaternion.Euler(0, _left ? -90 : 90, 0) :
+                    Quaternion.Euler(8, 0, 0);
+                Root.localRotation = grip.rotation * turn;
+                Root.localPosition = grip.position - Root.localRotation * Palm;
+            }
         }
         else
         {
@@ -322,22 +332,19 @@ internal sealed class RiggedGlove : IDisposable
             Root.localRotation = trackedRotation;
         }
 
-        var amount = 1 - Mathf.Exp(-22 * Time.unscaledDeltaTime);
+        var amount = !_hasRenderedPose ? 1f : 1f - Mathf.Exp(-22 * dt);
+        var pressure = HandArticulation.Pressure(sample.Trigger);
         var thumbPressed = sample.Primary || sample.Secondary || sample.Top || sample.Outside || sample.StickClick;
-        var thumbTouch = sample.ThumbstickTouched || sample.ButtonTouched || sample.ThumbrestTouched;
+        var thumbTouch = sample.ThumbstickTouched || sample.ButtonTouched || sample.PrimaryTouched || sample.ThumbrestTouched;
         // Capacitive presence only changes visual joints. It never becomes a
         // click, acquisition action, trigger value, or a synthetic flight input.
         _thumbContact = Mathf.Lerp(_thumbContact, thumbPressed ? 1 : thumbTouch ? .85f : 0, amount);
-        _triggerPressure = Mathf.Lerp(_triggerPressure, Mathf.Clamp01(sample.Trigger), amount);
-        _indexContact = Mathf.Lerp(_indexContact, sample.Trigger > .02f ? Mathf.Lerp(.85f, 1, Mathf.Clamp01(sample.Trigger)) : sample.TriggerTouched ? .85f : 0, amount);
-        // Leave space for a roughly 5 cm grip instead of crushing a full fist
-        // through the handle. The index moves a little with the real trigger.
-        _grip = Mathf.Lerp(_grip, pinching ? .45f : pointing ? .75f : held ? .5f : Mathf.Max(Mathf.Clamp01(sample.Grip), sample.GripTouched ? .32f : 0), amount);
-        _trigger = Mathf.Lerp(_trigger, pinching ? .35f : pointing ? 0f : held ? Mathf.Lerp(.48f, .62f, Mathf.Clamp01(sample.Trigger)) : Mathf.Max(Mathf.Clamp01(sample.Trigger), sample.TriggerTouched ? .2f : 0), amount);
-        _thumb = Mathf.Lerp(_thumb, pinching ? .45f : pointing ? .7f : held ? .65f : thumbPressed ? 1 : thumbTouch ? .65f : _grip * .3f, amount);
+        _triggerPressure = Mathf.Lerp(_triggerPressure, pressure, amount);
+        _indexContact = Mathf.Lerp(_indexContact, HandArticulation.TriggerContact(pressure, sample.TriggerTouched), amount);
+        _hand.Sample(sample, thumbPressed, thumbTouch, dt, !_hasRenderedPose);
         for (var i = 0; i < _bones.Length; i++)
         {
-            var pose = BaseJointPose(i, pinching, fittedCollective, fitted, stick);
+            var pose = BaseJointPose(i, pinching, fittedCollective, fitted, stick, held, pointing, collective);
             if (fittedCollective && i == GloveBones.ThumbDistal)
                 pose = Quaternion.Slerp(pose, _collectiveThumb[i], _thumbContact);
             if (fittedCollective && GloveBones.IsIndexJoint(i))
@@ -372,33 +379,71 @@ internal sealed class RiggedGlove : IDisposable
         }
 
         _wasFittedStick = fitted && stick;
-        if (cornerPinch.HasValue)
-            Root.position += cornerPinch.Value.position - (_bones[GloveBones.ThumbTip].position + _bones[GloveBones.IndexTip].position) * .5f;
         if (_transitioning)
         {
-            // Solve the live target first, then ease from the last visible
-            // wrist and joints. This also covers release and pointing/pinch
-            // changes. The fitted socket is exact after entry.
-            var progress = Mathf.Clamp01((Time.unscaledTime - _attachmentEntryTime) / _attachmentTransitionSeconds);
-            if (progress >= 1)
-            {
-                _transitioning = false;
-                TransitionProgress = 1;
-            }
+            var acquiring = held || pinching;
+            if (changed)
+                BeginTransition(from, acquiring, held || previous is AttachmentKind.Stick or AttachmentKind.Throttle or AttachmentKind.Collective);
             else
-            {
-                var blend = progress * progress * (3 - 2 * progress);
-                TransitionProgress = blend;
-                Root.localPosition = Vector3.Lerp(_attachmentFromPosition, Root.localPosition, blend);
-                Root.localRotation = Quaternion.Slerp(_attachmentFromRotation, Root.localRotation, blend);
-                for (var i = 0; i < _bones.Length; i++)
-                    _bones[i].localRotation = Quaternion.Slerp(_attachmentFromBones[i], _bones[i].localRotation, blend);
-            }
+                _transitionElapsed += dt;
+            BlendTransition(acquiring);
         }
 
         _lastTrackedPosition = sample.Position;
         _lastTrackedRotation = sample.Rotation;
         _hasRenderedPose = true;
+    }
+
+    private void BeginTransition(Pose from, bool acquiring, bool handle)
+    {
+        _transitionElapsed = 0;
+        // Follow the moving socket from the first frame. During release keep
+        // the offset in tracking space so turning the controller can't swing
+        // a displaced wrist around it. In both cases ease at the palm pad.
+        var rotation = Root.localRotation;
+        var inverse = Quaternion.Inverse(rotation);
+        _rotationOffset = inverse * from.rotation;
+        _palmOffset = (from.position - Root.localPosition) + (from.rotation * Palm - rotation * Palm);
+        if (acquiring)
+            _palmOffset = inverse * _palmOffset;
+        _unwrap = 0;
+        _clearance = Vector3.zero;
+        if (!handle)
+            return;
+
+        // Lift toward the back of the glove. Scale the arc down for short
+        // regrabs and for approaches that already clear the handle normally.
+        var outward = acquiring ? Vector3.up : from.rotation * Vector3.up;
+        var separation = Vector3.Dot(outward, _palmOffset) * (acquiring ? 1f : -1f);
+        _unwrap = Mathf.Clamp01(Mathf.Max(_palmOffset.magnitude / .055f, Quaternion.Angle(rotation, from.rotation) / 65f));
+        _clearance = outward * (.012f * _unwrap * (1f - Mathf.Clamp01(separation / .048f)));
+    }
+
+    private void BlendTransition(bool acquiring)
+    {
+        var progress = _transitionElapsed / (acquiring ? AttachmentEntrySeconds : AttachmentReleaseSeconds);
+        if (progress >= 1f)
+        {
+            _transitioning = false;
+            TransitionProgress = 1;
+            return; // Leave the authored socket and joints exact.
+        }
+
+        var blend = HandArticulation.Ease(progress);
+        TransitionProgress = blend;
+        var sweep = 4f * blend * (1f - blend);
+        var rotation = Root.localRotation;
+        var wrist = rotation * Quaternion.Slerp(_rotationOffset, Quaternion.identity, blend);
+        var offset = _palmOffset * (1f - blend) + _clearance * sweep;
+        Root.localPosition += (rotation * Palm - wrist * Palm) + (acquiring ? rotation * offset : offset);
+        Root.localRotation = wrist;
+        for (var i = 0; i < _bones.Length; i++)
+        {
+            var wrap = HandArticulation.JointProgress(i, progress, acquiring);
+            var pose = Quaternion.Slerp(_attachmentFromBones[i], _bones[i].localRotation, wrap);
+            var lift = HandArticulation.Unwrap(i) * _unwrap * sweep;
+            _bones[i].localRotation = lift > 0f ? Quaternion.Slerp(pose, _open[i], lift) : pose;
+        }
     }
 
     private void SmoothSkinSeams(Vector3[] vertices, BoneWeight[] weights)

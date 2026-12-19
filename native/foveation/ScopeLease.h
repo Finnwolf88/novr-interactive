@@ -3,6 +3,39 @@
 #include <cstdint>
 namespace novr::foveation
 {
+// The same opaque camera can submit multiple lists. Count one completed
+// stereo frame only after both eyes were restored under a common profile.
+// Render callbacks arrive in queue order. Ignore callbacks for older frames,
+// accounting for the unsigned wrap of Unity's frame counter.
+struct StereoRestores
+{
+    unsigned long long stereoFrames = 0;
+    std::uint32_t lastStereoFrame = 0;
+
+    void Record(std::uint32_t index, unsigned eye, unsigned profile)
+    {
+        if (eye > 1 || profile > 4) return;
+        if (!started || index != frame)
+        {
+            if (started && index - frame > 0x7fffffffu) return;
+            started = true;
+            frame = index;
+            profiles[0] = profiles[1] = 0;
+        }
+        if (stereoFrames && lastStereoFrame == index) return;
+        profiles[eye] |= 1u << profile;
+        if (profiles[0] & profiles[1])
+        {
+            ++stereoFrames;
+            lastStereoFrame = index;
+        }
+    }
+private:
+    std::uint32_t frame = 0;
+    unsigned profiles[2]{};
+    bool started = false;
+};
+
 struct ScopeLease
 {
     enum State { Free, Queued, Begun, EndedEarly } state = Free;

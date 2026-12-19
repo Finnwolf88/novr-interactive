@@ -1,4 +1,5 @@
 #include "FoveationPattern.h"
+#include "ShadingRates.h"
 #include <cassert>
 #include <iostream>
 #include <limits>
@@ -64,5 +65,28 @@ int main()
     bad = mild; bad.eye = 1; assert(SamePattern(mild, bad));
     bad.profile = 4; bad.samples = 1; assert(SamePattern(mild, bad));
     bad.centerX = .54f; assert(!SamePattern(mild, bad));
-    std::cout << "Pattern checks passed: bounded rates, protected center, asymmetric eyes, non-tile dimensions, presets, invalid input.\n";
+    for (bool diagnostics : {false, true})
+    {
+        assert(!CanRunScope(true, false, diagnostics, false));
+        assert(!CanRunScope(true, true, diagnostics, true));
+        assert(CanRunScope(true, true, diagnostics, false));
+        assert(CanRunScope(false, true, diagnostics, true));
+        assert(CanRunScope(false, false, diagnostics, true) == diagnostics);
+    }
+    for (unsigned profile = 0; profile <= 4; ++profile)
+    {
+        Pattern cloud{1231, 789, 1, 1, .72f, .17f, .36f, .64f, profile};
+        auto world = cloud;
+        assert(PrepareScopePattern(true, cloud) && cloud.profile == 1 && SamePattern(cloud, world));
+        assert(PrepareScopePattern(false, world) && world.profile == profile);
+        const auto rates = SelectShadingRates(cloud.profile, cloud.samples, false);
+        assert(rates.Coarsest() == 2 && !rates.Clamped() && rates.middle == PixelRate::HalfHorizontal);
+        for (unsigned msaa : {2u, 4u})
+        {
+            cloud.samples = msaa;
+            assert(!PrepareScopePattern(true, cloud));
+            assert(PrepareScopePattern(false, cloud));
+        }
+    }
+    std::cout << "Pattern checks passed: bounded rates, protected center, asymmetric eyes, non-tile dimensions, presets, invalid input, cloud eligibility and rate cap.\n";
 }

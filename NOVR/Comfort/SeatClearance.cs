@@ -26,7 +26,7 @@ internal sealed class SeatClearance : MonoBehaviour
     {
         RenderPipelineManager.beginCameraRendering += BeforeCamera;
         RenderPipelineManager.endCameraRendering += AfterCamera;
-        RenderPipelineManager.endFrameRendering += AfterFrame;
+        RenderPipelineManager.endContextRendering += AfterContext;
     }
 
     private void LateUpdate()
@@ -147,7 +147,7 @@ internal sealed class SeatClearance : MonoBehaviour
     }
 
     private void AfterCamera(ScriptableRenderContext context, Camera camera) => Restore();
-    private void AfterFrame(ScriptableRenderContext context, Camera[] cameras) => Restore();
+    private void AfterContext(ScriptableRenderContext context, List<Camera> cameras) => Restore();
     private void Restore()
     {
         foreach (var seat in _seats)
@@ -170,7 +170,7 @@ internal sealed class SeatClearance : MonoBehaviour
     {
         RenderPipelineManager.beginCameraRendering -= BeforeCamera;
         RenderPipelineManager.endCameraRendering -= AfterCamera;
-        RenderPipelineManager.endFrameRendering -= AfterFrame;
+        RenderPipelineManager.endContextRendering -= AfterContext;
         Release();
         Status = "Off";
     }

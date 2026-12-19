@@ -50,11 +50,9 @@ internal static class AirbaseMapIconPlanePatch
     }
 }
 
-// Native DynamicMap instantiates map icons at world (0, 0, 0), parents them with
-// worldPositionStays = true, and defers UpdateIcon to a 20%-per-frame round-robin.
-// In VR, world (0, 0, 0) sits right at VrCockpitHudCamera (between the pilot's eyes)
-// and projects inside the tilted cockpit map's 2D RectMask2D clip rect, causing red
-// and blue unit icons to flash in the nasal periphery during crowded battles.
+// 0.35 parents the icon immediately but still updates only 20% of map
+// icons per frame. Give new icons their correct layer and coordinates before
+// their first draw so they never flash at the origin of a tilted VR map.
 internal static class MapIconInitialPlacement
 {
     internal static void PlaceImmediately(DynamicMap? map, MapIcon? icon)
@@ -81,12 +79,15 @@ internal static class MapIconInitialPlacement
     }
 }
 
-[HarmonyPatch(typeof(DynamicMap), "SpawnIconForUnit")]
+[HarmonyPatch(typeof(DynamicMap), "TrySpawnIcon")]
 internal static class DynamicMapSpawnUnitIconPatch
 {
     [HarmonyPostfix]
-    private static void Postfix(DynamicMap __instance, UnitMapIcon? __result) =>
-        MapIconInitialPlacement.PlaceImmediately(__instance, __result);
+    private static void Postfix(DynamicMap __instance, bool __result, UnitMapIcon? __1)
+    {
+        if (__result)
+            MapIconInitialPlacement.PlaceImmediately(__instance, __1);
+    }
 }
 
 [HarmonyPatch(typeof(AirbaseMapIcon), nameof(AirbaseMapIcon.SetIcon))]

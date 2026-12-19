@@ -20,13 +20,13 @@ internal static class InteractionHaptics
     private static readonly PriorityPulse[] PriorityPulses = new PriorityPulse[4];
     private static float _lastClock = float.NegativeInfinity;
 
-    internal static void Pulse(InputDevice device, InteractionCue preset)
+    internal static void Pulse(InputDevice device, InteractionCue cue)
     {
-        if (InteractionFeedbackProfile.TryGet(preset, out var strength, out var seconds))
-            Pulse(device, strength, seconds, preset);
+        if (InteractionFeedbackProfile.TryGet(cue, out var strength, out var seconds))
+            Pulse(device, strength, seconds, cue);
     }
 
-    internal static void Pulse(InputDevice device, float strength = .25f, float seconds = .035f, InteractionCue cue = InteractionCue.Click)
+    internal static void Pulse(InputDevice device, float strength, float seconds, InteractionCue cue = InteractionCue.Click)
     {
         InteractionAudio.Play(device, cue);
         PulseOnly(device, strength, seconds);
@@ -35,6 +35,14 @@ internal static class InteractionHaptics
     // Movement feedback must not produce a repeating button/detent sound.
     internal static void PulseOnly(InputDevice device, float strength, float seconds)
         => Send(device, strength, seconds, protect: true);
+
+    // Entering a grab radius is a hint. Use the touch level without audio
+    // and let any click or grip cue already on this hand finish first.
+    internal static void Reach(InputDevice device)
+    {
+        if (InteractionFeedbackProfile.TryGet(InteractionCue.Touch, out var strength, out var seconds))
+            PulseMotion(device, strength, seconds);
+    }
 
     internal static void PulseMotion(InputDevice device, float strength, float seconds)
     {
@@ -62,7 +70,7 @@ internal static class InteractionHaptics
 
     private static bool ReadClock(out float now)
     {
-        now = Time.unscaledTime;
+        now = Time.realtimeSinceStartup;
         if (float.IsNaN(now) || float.IsInfinity(now))
             return false;
         if (now < _lastClock)

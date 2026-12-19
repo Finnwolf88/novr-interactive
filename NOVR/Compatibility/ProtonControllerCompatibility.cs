@@ -28,7 +28,7 @@ internal static class ProtonControllerCompatibility
             Debug.LogWarning("[NOVR] Proton compatibility loaded after Rewired initialization. Restart the game to disable legacy XInput safely.");
     }
 
-    private static bool IsWine()
+    internal static bool IsWine()
     {
         try
         {

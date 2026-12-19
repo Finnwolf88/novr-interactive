@@ -4,19 +4,19 @@
     <Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/FieldRefDouble.cs" Link="FieldRefDouble.cs" />
     <Compile Include="../../NOVR/VrUi/Shared/HudCanvasGroupLease.cs" Link="HudCanvasGroupLease.cs" />
     <Compile Include="../../NOVR/VrUi/Shared/HudCanvasVisibilityLease.cs" Link="HudCanvasVisibilityLease.cs" />
     <Compile Include="../../NOVR/VrUi/Shared/HudGraphicVisibilityLease.cs" Link="HudGraphicVisibilityLease.cs" />
     <Compile Include="../../NOVR/VrUi/SceneAdapters/VrGameMenuBackdrop.cs" Link="VrGameMenuBackdrop.cs" />
     <Compile Include="../../NOVR/VrUi/Hud/HudReadability.cs" Link="HudReadability.cs" />
-    <Compile Include="../../NOVR/VrUi/Hud/Fs20HudPresentation.cs" Link="Fs20HudPresentation.cs" />
-    <Compile Include="../../NOVR/VrUi/Hud/NativeWeaponSafetyIndicator.cs" Link="NativeWeaponSafetyIndicator.cs" />
-    <Compile Include="../../NOVR/VrUi/Status/CockpitAlerts.Threats.cs" Link="CockpitAlerts.Threats.cs" />
+    <Compile Include="../../NOVR/VrUi/Status/CockpitAlerts.cs" Link="CockpitAlerts.cs" />
     <Compile Include="../../NOVR/VrUi/Status/CockpitAlertMath.cs" Link="CockpitAlertMath.cs" />
     <Compile Include="../../NOVR/VrUi/Status/CockpitFeedPresentation.cs" Link="CockpitFeedPresentation.cs" />
     <Compile Include="../../NOVR/VrUi/Status/CockpitNotificationMirror.cs" Link="CockpitNotificationMirror.cs" />
     <Compile Include="../../NOVR/VrUi/Status/CockpitTextPresentation.cs" Link="CockpitTextPresentation.cs" />
     <Compile Include="../../NOVR/VrUi/Status/NativeNotificationText.cs" Link="NativeNotificationText.cs" />
     <Compile Include="../../NOVR/VrUi/HarmonyPatches/NativeMessageFeedPatch.cs" Link="NativeMessageFeedPatch.cs" />
+    <Compile Include="../../NOVR/VrUi/HarmonyPatches/ClosedMfdBorderPatch.cs" Link="ClosedMfdBorderPatch.cs" />
   </ItemGroup>
 </Project>

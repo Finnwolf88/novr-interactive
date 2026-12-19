@@ -137,7 +137,7 @@ internal static class DynamicMapVrCursorPatch
 
                 if (!searched)
                 {
-                    var icons = UnityEngine.Object.FindObjectsOfType<global::MapIcon>();
+                    var icons = UnityEngine.Object.FindObjectsByType<global::MapIcon>(FindObjectsSortMode.InstanceID);
                     for (var i = 0; i < icons.Length; i++)
                         ConsiderIcon(icons[i], camera, cursorScreenPoint, ref closestIcon, ref closestSqrDistance);
                 }

@@ -23,15 +23,19 @@ void CheckTopology(G geometry, float scale)
         weld[i] = id;
     }
     var edges = new Dictionary<(int, int), int>();
+    var directed = new HashSet<(int, int)>();
+    var winding = true;
     foreach (var t in geometry.Triangles)
         for (var i = 0; i < t.Length; i += 3)
             for (var k = 0; k < 3; k++)
             {
                 var a = weld[t[i + k]];
                 var b = weld[t[i + (k + 1) % 3]];
+                winding &= directed.Add((a, b));
                 var key = a < b ? (a, b) : (b, a);
                 edges[key] = edges.TryGetValue(key, out var count) ? count + 1 : 1;
             }
+    Check(winding, "Adjacent sleeve triangles must agree on winding across the shoulder seam");
     Check(edges.Values.All(v => v <= 2), "Shoulder closure must not create non-manifold edges");
     Check(edges.Values.Count(v => v == 1) == geometry.Cuff.Length, "Only the wrist cuff may remain open");
 }

@@ -23,7 +23,7 @@ public partial class NativeMultiplayerPanel : MonoBehaviour
     public void Initialize(NativeGameActionAdapter actions, RectTransform root)
     {
         _actions = actions;
-        _font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         BuildLayout(root);
     }
 
@@ -34,6 +34,7 @@ public partial class NativeMultiplayerPanel : MonoBehaviour
 
         if (visible && !_wasVisible)
         {
+            _pointerWasHeld = false;
             ResetLobbySelection();
             _page = 0;
             SetStatus("Refreshing multiplayer lobbies.");
@@ -48,7 +49,7 @@ public partial class NativeMultiplayerPanel : MonoBehaviour
 
     private void Update()
     {
-        if (!_wasVisible || Time.unscaledTime < _nextSourceRefreshTime)
+        if (!_wasVisible || !CanRefreshRows(VrUiCursor.I?.PrimaryHeld == true) || Time.unscaledTime < _nextSourceRefreshTime)
             return;
 
         _nextSourceRefreshTime = Time.unscaledTime + SourceRefreshIntervalSeconds;
@@ -80,7 +81,6 @@ public partial class NativeMultiplayerPanel : MonoBehaviour
         {
             SetStatus("Waiting for the multiplayer lobby list.");
             _visibleLobbies.Clear();
-            RefreshList();
             SelectLobby(-1);
             return;
         }

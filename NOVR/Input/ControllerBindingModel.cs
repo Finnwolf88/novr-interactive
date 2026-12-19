@@ -6,6 +6,10 @@ internal enum ControllerBindingProfile
 {
     Auto, Frame, Touch
 }
+internal enum TouchLayout
+{
+    Classic, Compact, Custom
+}
 internal enum ControllerHandRole
 {
     Stick, Throttle, Left, Right
@@ -16,7 +20,7 @@ internal enum ControllerActionId
     Countermeasures, NextCountermeasure, Brake, Map, WristMenu,
     Gear, Radar, FlightAssist, HoverAssist,
     // Appended so saved config keys of the actions above never move.
-    ChangeView, NavLights, FireSelected, ZoomView
+    ChangeView, NavLights, FireSelected, ZoomView, MapCancel
 }
 
 internal readonly struct ControllerActionBinding
@@ -42,13 +46,16 @@ internal static class ControllerBindingDefaults
     private static readonly ControllerButton[] TouchRightButtons = { ControllerButton.None, ControllerButton.Trigger, ControllerButton.Primary,
         ControllerButton.Secondary, ControllerButton.StickClick };
 
-    internal static ControllerActionBinding Get(ControllerBindingProfile profile, ControllerActionId action)
+    internal static ControllerActionBinding Get(ControllerBindingProfile profile, ControllerActionId action) =>
+        Get(profile, action, TouchLayout.Classic);
+    internal static ControllerActionBinding Get(ControllerBindingProfile profile, ControllerActionId action, TouchLayout layout)
     {
         var touch = profile == ControllerBindingProfile.Touch;
+        var compact = touch && layout == TouchLayout.Compact;
         return action switch
         {
-            ControllerActionId.Guns => new(ControllerButton.Trigger, ControllerHandRole.Stick),
-            ControllerActionId.WeaponRelease => new(ControllerButton.Primary, ControllerHandRole.Stick),
+            ControllerActionId.Guns => new(compact ? ControllerButton.None : ControllerButton.Trigger, ControllerHandRole.Stick),
+            ControllerActionId.WeaponRelease => new(compact ? ControllerButton.None : ControllerButton.Primary, ControllerHandRole.Stick),
             ControllerActionId.SelectTarget => new(ControllerButton.StickClick, ControllerHandRole.Stick),
             ControllerActionId.UnlockTarget => new(touch ? ControllerButton.Secondary : ControllerButton.OutsideOrNone, ControllerHandRole.Stick),
             ControllerActionId.ClearTargets => new(ControllerButton.None, ControllerHandRole.Stick),
@@ -57,10 +64,11 @@ internal static class ControllerBindingDefaults
             ControllerActionId.Countermeasures => new(ControllerButton.Primary, ControllerHandRole.Throttle),
             ControllerActionId.NextCountermeasure => new(touch ? ControllerButton.StickClick : ControllerButton.Secondary, ControllerHandRole.Throttle),
             ControllerActionId.Brake => new(ControllerButton.Trigger, ControllerHandRole.Throttle),
-            ControllerActionId.Map => new(ControllerButton.OutsideOrSecondary, ControllerHandRole.Stick),
+            ControllerActionId.Map => new(compact ? ControllerButton.Primary : ControllerButton.OutsideOrSecondary, ControllerHandRole.Stick),
+            ControllerActionId.MapCancel => new(touch ? ControllerButton.Secondary : ControllerButton.None,
+                compact ? ControllerHandRole.Stick : ControllerHandRole.Throttle),
             ControllerActionId.WristMenu => new(ControllerButton.Menu, ControllerHandRole.Left),
-            // Unassigned: the split guns / weapon release layout stays the default.
-            ControllerActionId.FireSelected => new(ControllerButton.None, ControllerHandRole.Stick),
+            ControllerActionId.FireSelected => new(compact ? ControllerButton.Trigger : ControllerButton.None, ControllerHandRole.Stick),
             ControllerActionId.ZoomView => new(ControllerButton.None, ControllerHandRole.Stick),
             _ => new(ControllerButton.None, ControllerHandRole.Throttle)
         };
@@ -73,17 +81,33 @@ internal static class ControllerBindingDefaults
         ControllerHandRole.Stick => leftHanded,
         _ => !leftHanded
     };
-    internal static bool RequiresGrip(ControllerActionId action) => action != ControllerActionId.Map &&
-        action != ControllerActionId.WristMenu && action != ControllerActionId.ChangeView;
-    // Menu, map and view buttons work with free hands, where trigger is the
-    // pointer click and thumbstick click opens the quick wheel.
-    private static bool FreeHandAction(ControllerActionId action) => action == ControllerActionId.Map ||
-        action == ControllerActionId.WristMenu || action == ControllerActionId.ChangeView;
+    // A map opener can also work with a held handle if that button has no
+    // flight assignment. A flight assignment always owns it while gripped.
+    [Flags]
+    private enum Context { Held = 1, Free = 2, Map = 4 }
+    private static Context Contexts(ControllerActionId action) => action switch
+    {
+        ControllerActionId.Map => Context.Free | Context.Map,
+        ControllerActionId.MapCancel => Context.Map,
+        ControllerActionId.WristMenu => Context.Held | Context.Free | Context.Map,
+        ControllerActionId.ChangeView => Context.Held | Context.Free,
+        _ => Context.Held
+    };
+    internal static bool RequiresGrip(ControllerActionId action) => Contexts(action) == Context.Held;
     internal static bool ShareContext(ControllerActionId first, ControllerActionId second) =>
-        !(first == ControllerActionId.Map && RequiresGrip(second) || second == ControllerActionId.Map && RequiresGrip(first));
+        (Contexts(first) & Contexts(second)) != 0;
     internal static bool Conflict(ControllerActionId first, ControllerActionBinding a, ControllerActionId second,
-        ControllerActionBinding b, bool leftHanded, bool frame) => first != second && ShareContext(first, second) &&
-        ResolveLeft(a.Hand, leftHanded) == ResolveLeft(b.Hand, leftHanded) && ControllerButtonNames.SamePhysicalButton(a.Button, b.Button, frame);
+        ControllerActionBinding b, bool leftHanded, bool frame)
+    {
+        var left = ResolveLeft(a.Hand, leftHanded);
+        if (first == second || !ShareContext(first, second) || left != ResolveLeft(b.Hand, leftHanded) ||
+            !ControllerButtonNames.SamePhysicalButton(a.Button, b.Button, frame))
+            return false;
+        // An invalid imported shortcut cannot take the valid owner's button
+        // or get cleared as a side effect of editing that owner.
+        var profile = frame ? ControllerBindingProfile.Frame : ControllerBindingProfile.Touch;
+        return IsBindingAvailable(profile, left, first, a.Button) && IsBindingAvailable(profile, left, second, b.Button);
+    }
 
     internal static ControllerButton[] AvailableButtons(ControllerBindingProfile profile, bool left) =>
         (ControllerButton[])(profile == ControllerBindingProfile.Frame ? FrameButtons : left ? TouchLeftButtons : TouchRightButtons).Clone();
@@ -91,11 +115,13 @@ internal static class ControllerBindingDefaults
     {
         var resolved = ControllerButtonNames.Resolve(button, profile == ControllerBindingProfile.Frame);
         var buttons = profile == ControllerBindingProfile.Frame ? FrameButtons : left ? TouchLeftButtons : TouchRightButtons;
-        return Array.IndexOf(buttons, resolved) >= 0;
+        return (button == ControllerButton.None || resolved != ControllerButton.None) && Array.IndexOf(buttons, resolved) >= 0;
     }
     internal static bool IsBindingAvailable(ControllerBindingProfile profile, bool left, ControllerActionId action, ControllerButton button) =>
-        IsButtonAvailable(profile, left, button) && !(FreeHandAction(action) &&
-            ControllerButtonNames.Resolve(button, profile == ControllerBindingProfile.Frame) is ControllerButton.Trigger or ControllerButton.StickClick);
+        IsButtonAvailable(profile, left, button) && (RequiresGrip(action) ||
+            ControllerButtonNames.Resolve(button, profile == ControllerBindingProfile.Frame) is not (ControllerButton.Trigger or ControllerButton.StickClick));
+    internal static bool UsesMapPrimary(ControllerActionId action, ControllerButton button, bool frame) =>
+        (Contexts(action) & Context.Map) != 0 && ControllerButtonNames.Resolve(button, frame) == ControllerButton.Primary;
     internal static string ActionLabel(ControllerActionId action) => action switch
     {
         ControllerActionId.Guns => "Guns",
@@ -108,6 +134,7 @@ internal static class ControllerBindingDefaults
         ControllerActionId.NextCountermeasure => "Next CM type",
         ControllerActionId.Brake => "Wheel / air brake",
         ControllerActionId.Map => "Map / respawn",
+        ControllerActionId.MapCancel => "Map target cancel",
         ControllerActionId.WristMenu => "View menu",
         ControllerActionId.Gear => "Landing gear",
         ControllerActionId.Radar => "Radar",
@@ -122,6 +149,7 @@ internal static class ControllerBindingDefaults
     internal static string ContextLabel(ControllerActionId action) => action switch
     {
         ControllerActionId.Map => "Free hand, map or spectator view",
+        ControllerActionId.MapCancel => "Full map only. Tap for the latest target or hold to clear all targets",
         ControllerActionId.WristMenu => "Either grip state",
         ControllerActionId.ChangeView => "Cockpit or outside view, either grip state",
         ControllerActionId.Guns or ControllerActionId.WeaponRelease or ControllerActionId.FireSelected or

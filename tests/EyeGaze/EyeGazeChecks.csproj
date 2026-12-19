@@ -5,8 +5,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <DefineConstants>$(DefineConstants);NOVR_UNITY6;NOVR_GAZE_READER_TEST</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../NOVR/Compatibility/NovrEyeGaze.cs" Link="NovrEyeGaze.cs" />
+    <Compile Include="../../NOVR/Rendering/FixedFoveationGaze.cs" Link="FixedFoveationGaze.cs" />
+    <Compile Include="../../NOVR/Rendering/FixedFoveationPolicy.cs" Link="FixedFoveationPolicy.cs" />
+    <Compile Include="../../NOVR/Rendering/FixedFoveationCameraPolicy.cs" Link="FixedFoveationCameraPolicy.cs" />
+    <Compile Include="../../NOVR/Rendering/FoveationGazePolicy.cs" Link="FoveationGazePolicy.cs" />
+    <Compile Include="../FixedFoveationRuntime/GazeDoubles.cs" Link="GazeMath.cs" />
   </ItemGroup>
 </Project>

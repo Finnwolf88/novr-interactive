@@ -11,6 +11,7 @@ namespace NOVR.VrUi;
 internal sealed class ControllerUiPointer
 {
     private readonly PointerHandSelection _hands = new();
+    private bool _mapOpen, _ordering;
     private ControllerButtonGate Trigger => _hands.Trigger;
     private PointerEventData? _event;
     private EventSystem? _system;
@@ -33,7 +34,8 @@ internal sealed class ControllerUiPointer
     internal bool Pressed => Trigger.Pressed;
     internal bool InputPressed => _hands.InputPressed;
     internal bool LeftHand => _hands.Left;
-    internal bool Capturing => Trigger.Held || Trigger.Released;
+    internal bool TriggerCapture => Trigger.Held || Trigger.Released;
+    internal bool Capturing => TriggerCapture || _ordering;
     internal Vector2 Scroll
     {
         get; private set;
@@ -61,17 +63,27 @@ internal sealed class ControllerUiPointer
 
     // Observe button edges even while the mouse owns the UI. Dispatch only
     // after ownership is decided, so a takeover click is neither lost nor sent twice.
-    internal bool Prepare(Camera camera, bool inputAllowed = true)
+    internal bool Prepare(Camera camera, bool inputAllowed = true, bool blockHandoff = false)
     {
         var settings = ModConfiguration.Instance;
         var leftHand = TrackedControllers.Read(true);
         var rightHand = TrackedControllers.Read(false);
-        var leftAvailable = leftHand.Valid && !HelmetNightVision.OwnsHand(true) && !NativeHandOptionWheel.OwnsHand(true);
-        var rightAvailable = rightHand.Valid && !HelmetNightVision.OwnsHand(false) && !NativeHandOptionWheel.OwnsHand(false);
+        // A dropped trigger path cancels the gesture. Its fallback value of
+        // zero must never click the previously pressed control on release.
+        static bool Available(ControllerSample hand, bool left) =>
+            hand.Valid && (hand.UnavailableButtons & (1 << (int)ControllerButton.Trigger)) == 0 &&
+            !HelmetNightVision.OwnsHand(left) && !NativeHandOptionWheel.OwnsHand(left);
+        var leftAvailable = Available(leftHand, true);
+        var rightAvailable = Available(rightHand, false);
         if (!inputAllowed || !settings.ControllerBindings.PointerEnabled.Value || (!leftAvailable && !rightAvailable) || EventSystem.current == null)
         {
             Cancel();
             return false;
+        }
+        if (_mapOpen != DynamicMap.mapMaximized)
+        {
+            Cancel();
+            _mapOpen = DynamicMap.mapMaximized;
         }
         if (_system != EventSystem.current)
         {
@@ -92,8 +104,14 @@ internal sealed class ControllerUiPointer
         var leftRay = leftAvailable ? HandRay(camera, leftHand, 0) : default;
         var rightRay = rightAvailable ? HandRay(camera, rightHand, 1) : default;
         var previousLeft = _hands.Left;
-        _hands.Update(leftAvailable, leftHand.Trigger, leftHand.Grip, Buttons(leftHand),
-            rightAvailable, rightHand.Trigger, rightHand.Grip, Buttons(rightHand));
+        // A grip may be issuing a move or appending a waypoint. Resolve this
+        // before switching lasers, including a simultaneous trigger and grip.
+        var ordering = _mapOpen && (leftAvailable && leftHand.Grip > .35f || rightAvailable && rightHand.Grip > .35f ||
+            settings.ControllerBindings.AllowPrimaryOrder &&
+            (previousLeft ? leftAvailable && leftHand.Primary : rightAvailable && rightHand.Primary));
+        _hands.Update(leftAvailable, leftHand.Trigger, rightAvailable, rightHand.Trigger,
+            blockHandoff || ordering || _ordering);
+        _ordering = ordering;
         if (previousLeft != _hands.Left)
         {
             Release(true);
@@ -144,20 +162,22 @@ internal sealed class ControllerUiPointer
         // UGUI scroll is in wheel steps. Use elapsed time, not frame count.
         Scroll = new Vector2(0, FlightControlMath.Axis(hand.Axis.y, 0.2f, 1) * 12f * Mathf.Min(Time.unscaledDeltaTime, 0.05f));
         data.scrollDelta = Scroll;
-        if (Trigger.Pressed)
+        // UGUI still finds handlers on a disabled Selectable. Sending Down
+        // would play a click and capture a drag for an unavailable control.
+        if (Trigger.Pressed && !Unavailable(hit.gameObject))
         {
             Press(camera);
             var preview = data.pointerPress != null ? data.pointerPress.GetComponent<FeedbackPreviewButton>() : null;
             if (preview != null)
                 preview.Arm(_hands.Left, hand.Device);
             else if (data.pointerPress != null || data.pointerDrag != null)
-                InteractionHaptics.Pulse(hand.Device, .18f, .025f);
+                InteractionHaptics.Pulse(hand.Device, InteractionCue.Click);
         }
         if (Trigger.Held)
             Drag();
         if (Trigger.Released)
             Release(false);
-        if (Scroll.sqrMagnitude > 0 && !OverMap)
+        if (Scroll.sqrMagnitude > 0 && !OverMap && hit.gameObject != null && !data.dragging)
             ExecuteEvents.ExecuteHierarchy(hit.gameObject, data, ExecuteEvents.scrollHandler);
     }
 
@@ -165,17 +185,19 @@ internal sealed class ControllerUiPointer
     {
         if (target == null)
             return false;
-        var selectable = target.GetComponentInParent<Selectable>();
-        return selectable != null && selectable.isActiveAndEnabled && selectable.IsInteractable();
+        // Disabled widgets also block map orders through their bounds.
+        return target.GetComponentInParent<Selectable>() != null;
     }
-    private static bool Interactive(GameObject? target)
+    // The projected mouse and the hand ray should indicate the same targets.
+    internal static bool Interactive(GameObject? target)
     {
-        if (target == null)
+        if (target == null || !target.activeInHierarchy)
             return false;
         var selectable = target.GetComponentInParent<Selectable>();
-        if (selectable != null && (!selectable.isActiveAndEnabled || !selectable.IsInteractable()))
-            return false;
+        if (selectable != null)
+            return selectable.isActiveAndEnabled && selectable.IsInteractable();
         return ExecuteEvents.GetEventHandler<IPointerClickHandler>(target) != null ||
+            ExecuteEvents.GetEventHandler<IPointerDownHandler>(target) != null ||
             ExecuteEvents.GetEventHandler<IDragHandler>(target) != null || ExecuteEvents.GetEventHandler<IScrollHandler>(target) != null;
     }
     private static bool Unavailable(GameObject? target)
@@ -191,12 +213,17 @@ internal sealed class ControllerUiPointer
     private static bool IsMap(GameObject? target)
     {
         var map = SceneSingleton<DynamicMap>.i;
-        return DynamicMap.mapMaximized && target != null && map != null &&
-            (target.transform.IsChildOf(map.transform) || target == map.mapBackground?.gameObject);
+        if (!DynamicMap.mapMaximized || target == null || map == null)
+            return false;
+        // The map canvas may also contain UI. Only terrain, its backing and
+        // native icons are map input surfaces.
+        return target == map.mapBackground?.gameObject || target == map.mapImage ||
+            target.transform.IsChildOf(map.transform) && target.GetComponentInParent<MapIcon>() != null;
     }
-    private static uint Buttons(ControllerSample hand) =>
-        (hand.Primary ? 1u : 0) | (hand.Secondary ? 2u : 0) | (hand.Menu ? 4u : 0) |
-        (hand.Shoulder ? 8u : 0) | (hand.Top ? 16u : 0) | (hand.Outside ? 32u : 0) | (hand.StickClick ? 64u : 0);
+
+    private static bool MapPanelHit(GameObject? target) =>
+        DynamicMap.mapMaximized && target != null && !IsMap(target) &&
+        (target.GetComponentInParent<MFDScreen>() != null || SelectableWidget(target) || Interactive(target));
 
     private Ray HandRay(Camera camera, ControllerSample hand, int index)
     {
@@ -219,17 +246,30 @@ internal sealed class ControllerUiPointer
     private void SetHover(GameObject? target)
     {
         var data = _event;
-        if (data == null || data.pointerEnter == target)
+        if (data == null || ReferenceEquals(data.pointerEnter, target))
             return;
+        // Keep the common parent hovered when crossing a button's child
+        // graphics. Replaying Exit/Enter on the button would reset its press.
+        Transform? common = null;
+        var exited = 0;
         foreach (var hovered in data.hovered)
+        {
+            if (hovered != null && target != null && target.transform.IsChildOf(hovered.transform))
+            {
+                common = hovered.transform;
+                break;
+            }
             if (hovered != null)
                 ExecuteEvents.Execute(hovered, data, ExecuteEvents.pointerExitHandler);
-        data.hovered.Clear();
+            exited++;
+        }
+        data.hovered.RemoveRange(0, exited);
         data.pointerEnter = target;
-        for (var current = target != null ? target.transform : null; current != null; current = current.parent)
+        var index = 0;
+        for (var current = target != null ? target.transform : null; current != null && current != common; current = current.parent)
         {
             ExecuteEvents.Execute(current.gameObject, data, ExecuteEvents.pointerEnterHandler);
-            data.hovered.Add(current.gameObject);
+            data.hovered.Insert(index++, current.gameObject);
         }
     }
 
@@ -322,6 +362,7 @@ internal sealed class ControllerUiPointer
     {
         Suspend();
         _hands.Reset();
+        _ordering = false;
         _hasPose[0] = _hasPose[1] = false;
     }
 
@@ -384,13 +425,22 @@ internal sealed class ControllerUiPointer
         var map = SceneSingleton<DynamicMap>.i;
         if (DynamicMap.mapMaximized && map?.mapBackground != null && map.mapBackground.gameObject.activeInHierarchy &&
             HitRect(ray, map.mapBackground.rectTransform, out var mapDistance, out var mapPoint) &&
-            (best.gameObject == null || mapDistance < best.distance - 0.005f))
+            !MapPanelHit(best.gameObject) && (best.gameObject == null || mapDistance < best.distance - 0.005f))
             best = new RaycastResult { gameObject = map.mapBackground.gameObject, distance = mapDistance, worldPosition = mapPoint };
         return best;
     }
 
     private static bool InFront(RaycastResult candidate, RaycastResult current)
     {
+        // A TGT row or modal may be slightly behind the map plane in VR.
+        // Prefer its actual UI hit over terrain regardless of traversal order.
+        if (DynamicMap.mapMaximized && current.gameObject != null)
+        {
+            if (IsMap(current.gameObject) && MapPanelHit(candidate.gameObject))
+                return true;
+            if (IsMap(candidate.gameObject) && MapPanelHit(current.gameObject))
+                return false;
+        }
         if (current.gameObject == null || candidate.distance < current.distance - 0.005f)
             return true;
         if (candidate.distance > current.distance + 0.005f)

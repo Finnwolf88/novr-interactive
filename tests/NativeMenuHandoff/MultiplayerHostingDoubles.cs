@@ -72,13 +72,25 @@ public static class GameManager
 public static class MissionManager
 {
     public static Mission? CurrentMission;
-    public static event Action<Mission>? onMissionLoad;
+    public static readonly MissionEvent onMissionLoad = new();
+    public sealed class MissionEvent
+    {
+        private readonly Dictionary<object, Action<Mission>> _listeners = new();
+        public int Count => _listeners.Count;
+        public void AddListener(object owner, Action<Mission> listener) => _listeners.Add(owner, listener);
+        public void RemoveListener(object owner) => _listeners.Remove(owner);
+        public void Invoke(Mission mission)
+        {
+            foreach (var listener in _listeners.Values.ToArray())
+                listener(mission);
+        }
+    }
     public static Action? AfterSet;
-    public static int Listeners => onMissionLoad?.GetInvocationList().Length ?? 0;
+    public static int Listeners => onMissionLoad.Count;
     public static void SetMission(Mission mission, bool checkIfSame)
     {
         CurrentMission = mission;
-        onMissionLoad?.Invoke(mission);
+        onMissionLoad.Invoke(mission);
         AfterSet?.Invoke();
     }
 }
@@ -95,7 +107,13 @@ namespace NuclearOption.SceneLoading
     public readonly record struct MapKey(string Name);
     public sealed class MapLoader : UnityEngine.Object
     {
-        public bool TryGetMapName(MapKey key, out string name) { name = key.Name; return true; }
+        public static MapLoader? i = new();
+        public sealed record Details(string MapName);
+        public bool TryResolveKey(MapKey key, out Details? details)
+        {
+            details = string.IsNullOrEmpty(key.Name) ? null : new Details(key.Name);
+            return details != null;
+        }
     }
 }
 namespace NuclearOption.SavedMission

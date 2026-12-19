@@ -85,7 +85,7 @@ internal static class RuntimeChecks
             RenderPipelineManager.Begin(external);
             Check(!seat.Applied && seat.Applies == applies, "Another camera restores the seat and never applies clearance.");
             RenderPipelineManager.Begin(main);
-            RenderPipelineManager.EndFrame();
+            RenderPipelineManager.EndContext();
             Check(!seat.Applied, "End frame restores even when an end-camera callback was missed.");
             RenderPipelineManager.Begin(main);
             Invoke(runtime, "LateUpdate");

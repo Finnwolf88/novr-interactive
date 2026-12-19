@@ -14,6 +14,8 @@ MethodInfo MethodOf(Type type, string name) =>
     type.GetMethod(name, BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
     ?? throw new MissingMethodException(type.FullName, name);
 
+CloudChecks.Run(Check);
+
 // ---------------------------------------------------------------- CockpitScreenCadence
 var cadenceType = typeof(CockpitScreenCadence);
 var orderAttr = cadenceType.GetCustomAttribute<DefaultExecutionOrderAttribute>();
@@ -35,7 +37,7 @@ void StepUpdate() => update.Invoke(cadence, null);
 ModConfiguration.Current = null;
 Check(!CockpitScreenCadence.Enabled, "Enabled is false before configuration initializes");
 ModConfiguration.Current = new ModConfiguration();
-Check(CockpitScreenCadence.Enabled, "Half-rate cockpit screens default to enabled");
+Check(!CockpitScreenCadence.Enabled, "0.35 cockpit screens default to full rate");
 CockpitScreenCadence.SetEnabled(false);
 Check(!CockpitScreenCadence.Enabled, "SetEnabled(false) updates ModConfiguration");
 CockpitScreenCadence.SetEnabled(true);
@@ -61,7 +63,7 @@ CockpitScreenCadence.TrackTarget(targetCam, targetUiCam);
 
 EnableCadence();
 Check(Application.Subscribers == 1 && RenderPipelineManager.Subscribers == 1,
-    "OnEnable subscribes to onBeforeRender and endFrameRendering once");
+    "OnEnable subscribes to onBeforeRender and endContextRendering once");
 EnableCadence();
 Check(Application.Subscribers == 1 && RenderPipelineManager.Subscribers == 1,
     "Repeated OnEnable does not double-subscribe");
@@ -71,6 +73,22 @@ XRSettings.enabled = false;
 CameraStateManager.cameraMode = CameraMode.cockpit;
 DynamicMap.mapMaximized = false;
 Time.frameCount = 10;
+CockpitScreenCadence.StartMeasurement();
+CockpitScreenCadence.StartMeasurement();
+Check(RenderPipelineManager.CameraHooks == 2, "Camera timing attaches once per capture");
+RenderPipelineManager.BeginCamera(tacCam);
+RenderPipelineManager.EndCamera(tacCam);
+CockpitScreenCadence.StartMeasurement(); // reset after warmup
+var otherCamera = ScreenCamera("Not an instrument");
+RenderPipelineManager.BeginCamera(otherCamera);
+RenderPipelineManager.EndCamera(otherCamera);
+RenderPipelineManager.BeginCamera(tacCam);
+RenderPipelineManager.EndCamera(tacCam);
+RenderPipelineManager.BeginCamera(targetCam);
+RenderPipelineManager.BeginCamera(targetUiCam);
+RenderPipelineManager.EndCamera(targetUiCam);
+RenderPipelineManager.EndCamera(targetCam);
+RenderPipelineManager.EndCamera(targetCam);
 Application.BeforeRender();
 Check(tacCam.enabled && targetCam.enabled && targetUiCam.enabled && !CockpitScreenCadence.Active,
     "Outside VR nothing is suppressed");
@@ -102,7 +120,7 @@ Time.frameCount = 15; // odd: TacCam would normally skip, TargetCam renders
 Application.BeforeRender();
 Check(tacCam.enabled && targetCam.enabled && targetUiCam.enabled && !CockpitScreenCadence.Active,
     "First active frame warms up both screens without skipping (zero 1-frame stale flash)");
-RenderPipelineManager.EndFrame();
+RenderPipelineManager.EndContext();
 
 // Subsequent frames interleave: even renders TacCam (phase 0) & skips TargetCam (phase 1),
 // odd renders TargetCam (phase 1) & skips TacCam (phase 0).
@@ -116,19 +134,24 @@ Application.BeforeRender();
 Check(tacCam.enabled && !targetCam.enabled && !targetUiCam.enabled,
     "Duplicate onBeforeRender in the same frame keeps suppression intact");
 
-RenderPipelineManager.EndFrame();
+RenderPipelineManager.EndContext();
 Check(tacCam.enabled && targetCam.enabled && targetUiCam.enabled,
-    "endFrameRendering restores TargetCam and TargetUICam together");
+    "endContextRendering restores TargetCam and TargetUICam together");
 
 Time.frameCount = 17; // odd
 Application.BeforeRender();
 Check(!tacCam.enabled && targetCam.enabled && targetUiCam.enabled && CockpitScreenCadence.Active,
     "Odd warmed frame suppresses TacCam and renders TargetCam + TargetUICam");
+var stats = CockpitScreenCadence.StopMeasurement();
+Check(stats.Tactical.Renders == 1 && stats.Target.Renders == 1 && stats.TargetUi.Renders == 1 &&
+      stats.Tactical.Milliseconds >= 0 && stats.Target.Milliseconds >= 0 &&
+      stats.Tactical.Skips == 1 && stats.Target.Skips == 1 && RenderPipelineManager.CameraHooks == 0,
+    "Timing counts only completed camera pairs and actual skips within the measured interval");
 
-// If endFrameRendering did not fire (skipped render), FixedUpdate / Update restores cameras.
+// If endContextRendering did not fire (skipped render), FixedUpdate / Update restores cameras.
 StepFixed();
 Check(tacCam.enabled && targetCam.enabled && targetUiCam.enabled,
-    "FixedUpdate restores suppressed cameras if endFrameRendering did not fire");
+    "FixedUpdate restores suppressed cameras if endContextRendering did not fire");
 
 Time.frameCount = 18; // even
 Application.BeforeRender();
@@ -143,7 +166,7 @@ Time.frameCount = 20; // even
 Application.BeforeRender();
 Check(!targetCam.enabled && !targetUiCam.enabled,
     "When TargetCam suppresses on even frame while UICam is game-disabled, both are disabled");
-RenderPipelineManager.EndFrame();
+RenderPipelineManager.EndContext();
 Check(targetCam.enabled && !targetUiCam.enabled,
     "Restore re-enables TargetCam but preserves game-disabled TargetUICam");
 targetUiCam.enabled = true;
@@ -159,12 +182,17 @@ Time.frameCount = 24; // even: off-phase for TargetCam, but first active frame a
 Application.BeforeRender();
 Check(targetCam.enabled && targetUiCam.enabled,
     "First active frame after targetTexture creation renders immediately");
-RenderPipelineManager.EndFrame();
+RenderPipelineManager.EndContext();
 Time.frameCount = 26; // next even frame skips TargetCam again
 Application.BeforeRender();
 Check(!targetCam.enabled && !targetUiCam.enabled,
     "Subsequent off-phase frame after warm-up suppresses TargetCam + TargetUICam");
-RenderPipelineManager.EndFrame();
+RenderPipelineManager.EndContext();
+targetCam.targetTexture = new RenderTexture();
+Time.frameCount = 28;
+Application.BeforeRender();
+Check(targetCam.enabled && targetUiCam.enabled, "New render texture gets an immediate first frame");
+RenderPipelineManager.EndContext();
 
 // Active expires after 10 frames without a skipped frame.
 tacCam.gameObject.activeInHierarchy = false;
@@ -183,14 +211,14 @@ targetCam.enabled = true;
 // Re-warm both, then test destroyed secondary & destroyed camera in Suppressed before Restore.
 Time.frameCount = 37;
 Application.BeforeRender(); // warms both
-RenderPipelineManager.EndFrame();
+RenderPipelineManager.EndContext();
 
 targetUiCam.Dead = true; // destroyed secondary
 Time.frameCount = 38; // even: TargetCam suppresses safely without throwing on destroyed UICam
 Application.BeforeRender();
 Check(!targetCam.enabled && targetUiCam.Dead,
     "Destroyed secondary camera is cleared safely while primary camera still suppresses");
-RenderPipelineManager.EndFrame();
+RenderPipelineManager.EndContext();
 Check(targetCam.enabled, "Primary camera restores cleanly with destroyed secondary");
 
 // Destroyed primary camera while suppressed is skipped by Restore and pruned on next BeforeRender.
@@ -198,12 +226,12 @@ var disposableCam = ScreenCamera("DisposableTac");
 CockpitScreenCadence.TrackTactical(disposableCam);
 Time.frameCount = 40; // even: warm disposableCam
 Application.BeforeRender();
-RenderPipelineManager.EndFrame();
+RenderPipelineManager.EndContext();
 Time.frameCount = 41; // odd: suppress disposableCam
 Application.BeforeRender();
 Check(!disposableCam.enabled, "Disposable camera suppressed on odd frame");
 disposableCam.Dead = true;
-RenderPipelineManager.EndFrame();
+RenderPipelineManager.EndContext();
 Check(!disposableCam.enabled, "Restore skips destroyed camera without throwing or re-enabling it");
 
 // OnBeforeRender on a new frame restores any un-restored camera from the prior frame first.
@@ -217,14 +245,16 @@ Check(targetCam.enabled && !tacCam.enabled,
 
 // OnDisable and OnDestroy unsubscribe and restore suppressed cameras.
 Check(CockpitScreenCadence.Active, "Active is true right after frame 43 skip");
+CockpitScreenCadence.StartMeasurement();
 DisableCadence();
+Check(RenderPipelineManager.CameraHooks == 0, "Disable removes camera timing hooks during interrupted capture");
 Check(Application.Subscribers == 0 && RenderPipelineManager.Subscribers == 0 && tacCam.enabled && !CockpitScreenCadence.Active,
     "OnDisable unsubscribes both events, restores suppressed cameras, and clears Active");
 
 EnableCadence();
 Time.frameCount = 44;
 Application.BeforeRender(); // re-warm after OnDisable
-RenderPipelineManager.EndFrame();
+RenderPipelineManager.EndContext();
 Time.frameCount = 45;
 Application.BeforeRender(); // skip tacCam
 Check(!tacCam.enabled, "Re-enabled cadence resumes skipping after warm-up");

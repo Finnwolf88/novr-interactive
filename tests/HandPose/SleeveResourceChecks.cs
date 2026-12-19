@@ -114,8 +114,10 @@ internal static class SleeveResourceChecks
         check(renderer.localBounds.size.x > 0 && renderer.localBounds.size.y > 0 && renderer.localBounds.size.z > 0,
             "Real sleeve bounds must enclose the copied arm even while tracking is absent");
         var supportIndex = baseline.Source.bones.Length;
-        check(renderer.bones.Length == baseline.Source.bones.Length + 2 && renderer.sharedMesh.bindposes.Length == renderer.bones.Length,
-            "Private elbow supports must have matching owned bones and bind poses");
+        check(renderer.bones.Length == baseline.Source.bones.Length + 4 && renderer.sharedMesh.bindposes.Length == renderer.bones.Length,
+            "Private elbow and shoulder supports must have matching owned bones and bind poses");
+        check(restWeights.Count(w => w.boneIndex0 == supportIndex + 2 && w.weight0 == 1) == 9,
+            "The eight-point rear shoulder ring and its closure must follow the seat-side support.");
         foreach (var collective in new[] { false, true })
             foreach (var lift in new[] { -.10f, 0f, .10f })
             {
@@ -153,6 +155,24 @@ internal static class SleeveResourceChecks
                     baseline.Source.bones[i].rotation = nativeRotations[i];
                 }
             }
+        CheckSeatedArms(check, .245384f, .209613f, .64f, fs20: true);
+        CheckSeatedArms(check, .300f, .270f, .74f);
+
+        foreach (var sign in new[] { 1, -1 })
+        {
+            var previousCuff = Quaternion.identity;
+            for (var degrees = 0; degrees <= 360; degrees++)
+            {
+                var twist = Quaternion.AngleAxis(sign * degrees, Vector3.up);
+                var cuff = SleeveComfort.Cuff(Quaternion.identity, twist);
+                var cloth = SleeveComfort.ClothRoll(sign * degrees);
+                check(Quaternion.Angle(cuff, Quaternion.identity) < 70.1f &&
+                      Quaternion.Angle(previousCuff, cuff) < 1.5f, "Cuff snapped or inverted during a full wrist turn.");
+                check(MathF.Abs(cloth.upper) <= 12.01f && MathF.Abs(cloth.forearm) <= 64.01f,
+                    "The wrist twisted the upper arm through its full range.");
+                previousCuff = cuff;
+            }
+        }
         var copied = renderer.bones[0].position;
         U.Destroy(baseline.Source);
         sleeves.UpdateBaseline(shift * 2);
@@ -230,6 +250,165 @@ internal static class SleeveResourceChecks
             "Shoulder cap triangles must be appended to the submesh owning the shoulder rim, not hardcoded to submesh 0");
     }
 
+    private static void CheckSeatedArms(Action<bool, string> check, float upper, float forearm, float extended, bool fs20 = false)
+    {
+        var pilot = CreateSource(upper, forearm, fs20 ? .155814f : .20f);
+        using var sleeves = pilot.Create();
+        var length = upper + forearm;
+        var shift = new Vector3(.12f, -.08f, .04f);
+        var center = pilot.Source.transform.position + shift;
+        var view = new GameObject("tracked eyes").transform;
+        var gloves = new[] { new GameObject("left glove").transform, new GameObject("right glove").transform };
+        var shoulders = new[] { pilot.BonePositions[0] + shift, pilot.BonePositions[3] + shift };
+        var renderers = new[] { sleeves.Renderer(0)!, sleeves.Renderer(1)! };
+        var elbows = new Vector3[2];
+        var targets = new Vector3[2];
+        var opacity = new float[2];
+        void Place(Vector3 rightOffset)
+        {
+            targets[0] = shoulders[0] + new Vector3(-rightOffset.x, rightOffset.y, rightOffset.z);
+            targets[1] = shoulders[1] + rightOffset;
+            for (var side = 0; side < 2; side++)
+                gloves[side].SetPositionAndRotation(targets[side], Quaternion.Euler(0, 0, side == 0 ? 90 : -90));
+        }
+        void Draw(bool tracked = true, bool enabled = true)
+        {
+            // Match the two-hand render loop. Both arms share one baseline.
+            sleeves.UpdateBaseline(shift);
+            for (var side = 0; side < 2; side++)
+            {
+                sleeves.Update(side, gloves[side], tracked, enabled, false, 1, view);
+                opacity[side] = PilotSleeveFade.LastOpacity;
+            }
+        }
+        void CheckVisible(string context, bool capture)
+        {
+            Draw();
+            for (var side = 0; side < 2; side++)
+            {
+                var renderer = renderers[side];
+                var elbow = renderer.bones[side * 3 + 1].position;
+                var wrist = renderer.bones[side * 3 + 2].position;
+                var label = $"{length:0.000} m arm {side}, {context}";
+                check(renderer.enabled, $"{label} disappeared.");
+                check(Vector3.Distance(renderer.bones[side * 3].position, shoulders[side]) < .0001f,
+                    $"{label} moved the shoulder away from its seat anchor.");
+                var upperBone = renderer.bones[side * 3];
+                var back = renderer.bones[pilot.Source.bones.Length + 2 + side];
+                var retreat = back.position - shoulders[side];
+                check(Vector3.Dot(retreat, upperBone.up) < .0001f &&
+                      Quaternion.Angle(back.rotation, upperBone.rotation) < .08f,
+                    $"{label} folded the shoulder panel through the arm or twisted the seam.");
+                check(upperBone.localScale.x == 1 && upperBone.localScale.z == 1 &&
+                      renderer.bones[side * 3 + 1].localScale.x == 1 && renderer.bones[side * 3 + 1].localScale.z == 1,
+                    $"{label} changed the sleeve width while extending the arm.");
+                check(TrackedControllers.Finite(elbow) && Vector3.Distance(wrist, targets[side]) < .0005f,
+                    $"{label} lost the tracked wrist or produced an invalid elbow.");
+                check(Vector3.Distance(gloves[side].position, targets[side]) < .00001f,
+                    $"{label} moved the tracked glove.");
+                if (capture)
+                    elbows[side] = elbow;
+                else
+                    check(Vector3.Distance(elbow, elbows[side]) < .0001f, $"{label} moved a stationary elbow.");
+            }
+        }
+        void CheckGaze(string pose, bool fullOpacity = false)
+        {
+            sleeves.ResetPoses();
+            view.rotation = Quaternion.identity;
+            CheckVisible(pose + " facing forward", true);
+            var initialOpacity = opacity.ToArray();
+            if (fullOpacity)
+                check(initialOpacity.All(value => value >= .999f), $"{pose} faded in normal reach.");
+            foreach (var (name, look) in new[]
+            {
+                ("down", Quaternion.Euler(90, 0, 0)),
+                ("left", Quaternion.Euler(0, -90, 0)),
+                ("right", Quaternion.Euler(0, 90, 0)),
+                ("at left shoulder", Quaternion.LookRotation(shoulders[0] - view.position, Vector3.up)),
+                ("at right shoulder", Quaternion.LookRotation(shoulders[1] - view.position, Vector3.up)),
+                ("forward again", Quaternion.identity)
+            })
+            {
+                view.rotation = look;
+                CheckVisible(pose + " looking " + name, false);
+                for (var side = 0; side < 2; side++)
+                    check(MathF.Abs(opacity[side] - initialOpacity[side]) < .0001f, $"{pose} changed opacity looking {name}.");
+            }
+            Draw(tracked: false);
+            check(renderers.All(r => !r.enabled), "Tracking loss left a sleeve visible.");
+            CheckVisible(pose + " on tracking recovery", false);
+        }
+
+        // Short and tall seated pilots, upright and leaning slightly forward.
+        // Include a hand at the side, a close retraction and both sides of
+        // straight reach before going beyond the native pilot's arm length.
+        var reach = new Vector3(.04f, -.14f, .5f).normalized;
+        var sideRest = new Vector3(.055f, -.46f, .035f).normalized;
+        foreach (var eyes in new[] { new Vector3(0, .24f, .09f), new Vector3(.025f, .19f, .17f) })
+        foreach (var offset in new[]
+        {
+            new Vector3(-.05f, -.20f, .37f),
+            sideRest * (length - .02f), sideRest * (length + .04f),
+            reach * .16f, reach * .18f,
+            reach * (length - .01f), reach * length, reach * (length + .01f),
+            reach * (extended - .04f), reach * extended
+        })
+        {
+            Place(offset);
+            view.position = center + eyes;
+            CheckGaze($"{offset.magnitude:0.000} m reach, seated height {eyes.y:0.00}", fullOpacity: true);
+        }
+
+        Place(reach * .40f);
+        for (var side = 0; side < 2; side++)
+        {
+            view.position = shoulders[side] + new Vector3(0, .06f, .03f);
+            Draw();
+            check(!renderers[side].enabled, "Leaning into the sleeve displayed the shoulder cap.");
+            view.position = renderers[side].bones[pilot.Source.bones.Length + 2 + side].position;
+            Draw();
+            check(!renderers[side].enabled, "A close lean through the rear seam must hide the sleeve.");
+        }
+        view.position = center + new Vector3(0, .24f, .09f);
+        Draw(enabled: false);
+        check(renderers.All(r => !r.enabled) && gloves.All(g => g.gameObject.DestroyCount == 0),
+            "Gloves-only mode must leave the gloves alone.");
+        foreach (var invalid in new[] { new Vector3(.02f, -.04f, .07f), Vector3.zero,
+            Vector3.forward * 1.30f, new Vector3(float.NaN, 0, 0) })
+        {
+            Place(invalid);
+            Draw();
+            check(renderers.All(r => !r.enabled), "A folded, excessive or invalid reach left a sleeve visible.");
+            Place(reach * .40f);
+            CheckVisible("recovery from unusable reach", true);
+        }
+        if (fs20)
+        {
+            // Measured 0.35 FS-20 bind pose and saved Slot 1 wrist sockets.
+            // Lean moves the torso and eyes together, keeping both grips fixed.
+            var cockpit = center + new Vector3(0, .258822f, .056646f);
+            var neutralShift = shift;
+            foreach (var lean in new[] { 0f, .05f })
+            foreach (var throttle in new[] { -.06f, 0f, .06f })
+            {
+                shift = neutralShift + Vector3.back * lean;
+                view.position = cockpit + Vector3.back * lean;
+                for (var side = 0; side < 2; side++)
+                    shoulders[side] = pilot.BonePositions[side * 3] + shift;
+                targets[0] = cockpit + new Vector3(-.323228f, -.306305f, .484596f + throttle);
+                targets[1] = cockpit + new Vector3(.329307f, -.381154f, .394536f);
+                gloves[0].SetPositionAndRotation(targets[0], Quaternion.identity);
+                gloves[1].SetPositionAndRotation(targets[1], Fs20HandPoses.StickRotation(false));
+                CheckGaze($"FS-20 throttle offset {throttle:0.00} m, backward lean {lean:0.00} m", fullOpacity: true);
+                for (var side = 0; side < 2; side++)
+                    check(renderers[side].bones[pilot.Source.bones.Length + 2 + side].position.z < shoulders[side].z - .20f,
+                        "The FS-20 shoulder panel must extend toward the back of the seat through the throttle sweep.");
+            }
+        }
+        pilot.CheckBorrowed(check);
+    }
+
     private sealed record SleeveSource(Transform Root, SkinnedMeshRenderer SourceRenderer, PilotHandMaterials Materials,
         Vector3[] Vertices, Vector3[] BonePositions)
     {
@@ -247,7 +426,7 @@ internal static class SleeveResourceChecks
         }
     }
 
-    private static SleeveSource CreateSource()
+    private static SleeveSource CreateSource(float upper = .30f, float forearm = .30f, float shoulderOffset = .20f)
     {
         ResourceFault.Operation = null;
         var root = new GameObject("borrowed tracking root").transform;
@@ -263,8 +442,8 @@ internal static class SleeveResourceChecks
         var bindposes = new List<Matrix4x4>();
         for (var side = 0; side < 2; side++)
         {
-            var x = side == 0 ? -.2f : .2f;
-            foreach (var (name, y) in new[] { ("upperarm", 0f), ("forearm", .3f), ("hand", .6f) })
+            var x = side == 0 ? -shoulderOffset : shoulderOffset;
+            foreach (var (name, y) in new[] { ("upperarm", 0f), ("forearm", upper), ("hand", upper + forearm) })
             {
                 var bone = new GameObject(name + (side == 0 ? "_L" : "_R")).transform;
                 bone.SetParent(native.transform, false);
@@ -277,7 +456,7 @@ internal static class SleeveResourceChecks
                 for (var segment = 0; segment < 8; segment++)
                 {
                     var angle = segment * MathF.PI / 4;
-                    positions.Add(new(x + .05f * MathF.Cos(angle), ring == 0 ? .05f : .58f, .05f * MathF.Sin(angle)));
+                    positions.Add(new(x + .05f * MathF.Cos(angle), ring == 0 ? .05f : upper + forearm - .02f, .05f * MathF.Sin(angle)));
                     weights.Add(new BoneWeight { boneIndex0 = side * 3 + ring, weight0 = 1 });
                     uv.Add(new(segment / 8f, ring));
                     var next = (segment + 1) % 8;
@@ -322,8 +501,13 @@ namespace NOVR.MotionControls
     }
     internal sealed class PilotSleeveFade
     {
+        internal static float LastOpacity { get; private set; }
         internal PilotSleeveFade(Material[] materials) => ResourceFault.Check("sleeve fade");
-        internal bool Apply(float opacity) => opacity > 0;
+        internal bool Apply(float opacity)
+        {
+            LastOpacity = opacity;
+            return opacity > .001f;
+        }
     }
     internal static class TrackedControllers
     {

@@ -7,7 +7,6 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../NOVR/FlightControls/ThrottleIndicatorMath.cs" Link="ThrottleIndicatorMath.cs" />
     <Compile Include="../../NOVR/FlightControls/FlightControlMath.cs" Link="FlightControlMath.cs" />
     <Compile Include="../../NOVR/FlightControls/ThrottleDetent.cs" Link="ThrottleDetent.cs" />
     <Compile Include="../../NOVR/FlightControls/MilitaryPower.cs" Link="MilitaryPower.cs" />

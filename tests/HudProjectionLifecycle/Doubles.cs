@@ -158,7 +158,7 @@ namespace UnityEngine
     }
     public sealed class Rigidbody : Component
     {
-        public Vector3 velocity;
+        public Vector3 linearVelocity;
     }
     public enum Space
     {

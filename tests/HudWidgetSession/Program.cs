@@ -51,13 +51,14 @@ foreach (var hands in new[] { 1, 2 })
     }
 
 foreach (var save in new[] { false, true })
-    foreach (var id in new[] { "feed", "objectives" })
+    foreach (var size in new[] { .78f, 1.35f })
     {
+        const string id = "feed";
         var f = new Fixture();
         var original = f.Manager.PoseForCheck(id);
         f.Manager.Begin();
         var preview = original;
-        preview.TextScale = id == "feed" ? .78f : 1.35f;
+        preview.TextScale = size;
         preview.Anchor = HudWidgetAnchor.LeftWrist;
         preview.WristPosition = new(.03f, .02f, .05f);
         f.Manager.PoseFromGesture(id, preview);
@@ -268,48 +269,37 @@ foreach (var slot in new[] { 1, 2, 3 })
         f.Stored.Save(Fixture.Key, HudWidgetProfiles.FactoryDefaults, 3);
     var section = "VR HUD Widgets " + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
         System.Text.Encoding.UTF8.GetBytes(Fixture.Key))).Substring(0, 32) + (slot == 1 ? "" : " Slot " + slot);
-    // Old installations have no auxiliary key. Empty is its binding default,
-    // representing only the newly introduced frame, never the saved layout.
-    ModConfiguration.Instance.Config.Bind(section, "auxiliary", "", "").Value = "";
+    var retired = new[] { "countermeasures", "power", "threats", "ew", "damage", "objectives", "auxiliary" };
+    var current = new[] { "map", "weapons", "feed" };
+    var config = ModConfiguration.Instance.Config;
+    foreach (var id in retired)
+        config.Bind(section, id, "", "").Value = "old-" + id;
+    var oldPoses = f.Stored.Load(Fixture.Key, slot);
     f.Profiles.SelectSlot(slot);
     f.Manager.DisableForCheck();
+    var saves = config.Saves;
     var manager = new CockpitHudWidgets();
     manager.RefreshForCheck();
-    var oldPoses = f.Stored.Load(Fixture.Key, slot);
-    Check(!manager.Available && manager.PlacementReadyForCheck("map") && !manager.PlacementReadyForCheck("auxiliary"),
-        "Existing panels remain placed while only the new frame waits for a tracked head");
-    manager.Begin();
-    Check(!CockpitHudWidgets.Editing, "Edit cannot save an uninitialized auxiliary frame at the cockpit origin");
-    var saves = ModConfiguration.Instance.Config.Saves;
     manager.InitializeForCheck(false, Vector3.zero, 1, 1);
-    manager.InitializeForCheck(false, Vector3.zero, 9, 2);
-    Check(ModConfiguration.Instance.Config.Saves == saves && !manager.PlacementReadyForCheck("auxiliary"),
-        "Missing headset tracking never initializes or persists the new frame");
-    var head = new Vector3(.2f, .4f, -.3f);
-    manager.InitializeForCheck(true, head, 10, 3);
-    manager.InitializeForCheck(true, head, 10.1f, 4);
-    Check(!manager.Available, "New frame honors the same settled-head startup gate as a fresh layout");
-    manager.InitializeForCheck(true, head, 10.2f, 5);
-    Check(manager.Available && manager.PlacementReadyForCheck("auxiliary"), "Tracked placement enables the new frame and editing");
-    Check(ModConfiguration.Instance.Config.Saves == saves + 1, "Migration persists only once after actual headset tracking settles");
-    var auxiliary = HudWidgetDefaultPlacement.AtHead(head)["auxiliary"];
-    Same(manager.PoseForCheck("auxiliary"), auxiliary, "Auxiliary is centered around the seated user");
-    foreach (var id in HudWidgetProfiles.Ids.Where(id => id != "auxiliary"))
-    {
-        Same(manager.PoseForCheck(id), oldPoses[id], "New frame cannot move displayed saved panel " + id);
-        Same(f.Stored.Load(Fixture.Key, slot)[id], oldPoses[id], "New frame cannot rewrite persisted panel " + id);
-    }
-    manager.InitializeForCheck(true, new Vector3(-1, 1, 1), 20, 10);
+    Check(manager.Available && manager.WidgetCount == 3 && current.All(manager.HasWidgetForCheck),
+        "Existing cockpit creates exactly the map, weapons and kill feed without new placement");
+    Check(oldPoses.Count == 3 && retired.All(id => !manager.HasWidgetForCheck(id)),
+        "Old profile keys cannot create obsolete editor handles");
     manager.Begin();
-    Check(CockpitHudWidgets.Editing, "Editor is available after new frame initialization");
-    Same(manager.PoseForCheck("auxiliary"), auxiliary, "Opening edit keeps initialized frame at its saved position");
+    Check(CockpitHudWidgets.Editing, "Existing layout is immediately editable");
     manager.Finish(false);
     GameManager.Current = new Aircraft();
     f.Profiles.Refresh();
     manager.RefreshForCheck();
-    Check(manager.Available && manager.PlacementReadyForCheck("auxiliary"), "Respawn reuses migrated slot without another head-dependent placement");
-    Same(manager.PoseForCheck("auxiliary"), auxiliary, "Respawn keeps the new frame aircraft-fixed");
-    Check(ModConfiguration.Instance.Config.Saves == saves + 1, "Edit/respawn cannot repeat migration saves");
+    manager.InitializeForCheck(true, new Vector3(-1, 1, 1), 20, 10);
+    Check(manager.Available && manager.WidgetCount == 3 && config.Saves == saves,
+        "Respawn reuses the three panels without rewriting the profile");
+    foreach (var id in current)
+        Same(manager.PoseForCheck(id), oldPoses[id], "Legacy slot preserves " + id);
+    manager.Begin();
+    Check(manager.SaveToSlot(slot), "Updated three-panel layout saves to existing slot");
+    foreach (var id in retired)
+        Check(config.Bind(section, id, "", "").Value == "old-" + id, "Unused entry left intact for rollback " + id);
     manager.DisableForCheck();
 }
 {
@@ -322,9 +312,10 @@ foreach (var slot in new[] { 1, 2, 3 })
     f.Manager.InitializeForCheck(true, head, 30, 10);
     f.Manager.InitializeForCheck(true, head, 30.1f, 11);
     f.Manager.InitializeForCheck(true, head, 30.2f, 12);
-    var expected = HudWidgetDefaultPlacement.AtHead(head);
+    var expected = HudWidgetDefaultPlacement.AtHead(head, Fixture.Key);
+    Check(expected["map"].Euler.x == 58 && !expected["weapons"].Visible, "FS-20 selects its measured preset when starting a fresh slot");
     foreach (var id in HudWidgetProfiles.Ids)
-        Same(f.Manager.PoseForCheck(id), expected[id], "Fresh unsaved slot centers every widget including auxiliary: " + id);
+        Same(f.Manager.PoseForCheck(id), expected[id], "Fresh unsaved slot centers each panel: " + id);
     Check(f.Manager.Available && !f.Stored.HasSavedLayout(Fixture.Key, 3) && ModConfiguration.Instance.Config.Saves == saves,
         "Fresh default placement remains an unsaved layout until the user saves it");
 }

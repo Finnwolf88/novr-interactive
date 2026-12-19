@@ -9,6 +9,7 @@ using UnityEngine.UI;
 
 namespace NOVR.VrUi.Native;
 
+[DefaultExecutionOrder(10)] // Read the camera after NOVRPoseDriver has applied tracking.
 public partial class NativeVrUiRoot : NOVRBehaviour
 {
     private const float BaseCanvasScale = 0.0015625f;
@@ -17,7 +18,6 @@ public partial class NativeVrUiRoot : NOVRBehaviour
     private const float DefaultMenuHeightOffsetMeters = 0f;
     private static readonly Vector2 NativeCanvasSize = new(2000f, 1125f);
     private const float RequestedMenuTransitionSeconds = 0.5f;
-    private const float RecenterDelaySeconds = 2.0f;
     private const float AnchorResetAfterHiddenSeconds = 1.5f;
     private const float MinimumMenuCenterHeightBelowHeadMeters = -0.25f;
     private const float RecenterWidgetDistanceMeters = 1.35f;
@@ -74,9 +74,8 @@ public partial class NativeVrUiRoot : NOVRBehaviour
     private bool _workshopRequested;
     private float _workshopRequestTime;
     private bool _vrUiSettingsOpen;
-    private float _pendingRecenterTime;
+    private MotionControls.SeatCenterCountdown _centerCountdown;
     private bool _recenterPending;
-    private bool _menuAnchorInitialized;
     private float _lastNativeUiVisibleTime = -100f;
     private Vector3 _menuAnchorPosition;
     private Quaternion _menuAnchorRotation = Quaternion.identity;
@@ -94,6 +93,7 @@ public partial class NativeVrUiRoot : NOVRBehaviour
 
     private void Update()
     {
+        ObserveMenuSession();
         _pointerState.Update(VrUiCursor.I);
         EnsureRoot();
         ScanForMainMenuCanvas();
@@ -324,19 +324,22 @@ public partial class NativeVrUiRoot : NOVRBehaviour
         _lastNativeUiVisibleTime = Time.unscaledTime;
         SetUtilityWidgetMode(UtilityWidgetMode.Recenter);
 
-        if (!_menuAnchorInitialized)
-        {
-            CaptureMenuAnchor();
-        }
+        UpdateMenuAnchor();
 
         _root.transform.SetParent(null, true);
         ApplyMenuAnchor(menuDistance, menuHeightOffset);
         ApplyNativeCursorProjectionReference();
     }
 
-    private void CaptureMenuAnchor()
+    // LinuxXR can publish orientation before it has a position. A vertical
+    // look direction also lacks a useful heading for the menu.
+    private static bool MenuPoseReady => UnityEngine.XR.OpenXR.OpenXRUtility.IsSessionFocused &&
+        NOVRHeadsetData.HasFullPose &&
+        Vector3.ProjectOnPlane(APIBus.CockpitHudCamera.transform.forward, Vector3.up).sqrMagnitude > .01f;
+
+    private void CaptureMenuAnchor(bool tracked)
     {
-        var reference = APIBus.CockpitHudReference.transform;
+        var reference = tracked ? APIBus.CockpitHudCamera.transform : APIBus.CockpitHudReference.transform;
         var forward = Vector3.ProjectOnPlane(reference.forward, Vector3.up);
         if (forward.sqrMagnitude < 0.0001f)
         {
@@ -353,7 +356,6 @@ public partial class NativeVrUiRoot : NOVRBehaviour
 
         _menuAnchorPosition = reference.position;
         _menuAnchorRotation = Quaternion.LookRotation(forward, Vector3.up);
-        _menuAnchorInitialized = true;
     }
 
     private void ApplyMenuAnchor(float menuDistance, float menuHeightOffset)
@@ -400,15 +402,17 @@ public partial class NativeVrUiRoot : NOVRBehaviour
     private void RecenterMenu()
     {
         _recenterPending = true;
-        _pendingRecenterTime = Time.unscaledTime + RecenterDelaySeconds;
+        _centerCountdown.Start(Time.unscaledTime);
         UpdateRecenterButtonText();
-        Debug.Log($"[NOVR] Native VR UI recenter queued for {RecenterDelaySeconds:0.0} seconds from now.");
+        Debug.Log("[NOVR] Waiting for a tracked, forward-facing seated pose.");
     }
 
     private void RecenterMenuImmediately()
     {
-        NOVRHeadsetData.CalibrateTranslation();
-        NOVRHeadsetData.CalibrateRotation();
+        NOVRHeadsetData.Recenter();
+        if (!NOVRHeadsetData.HasFullPose)
+            return;
+        ModConfiguration.Instance.SeatedSetupComplete.Value = true;
         // Capture on the next frame after the tracked pose has adopted calibration.
         _menuAnchorInitialized = false;
         _recenterPending = false;
@@ -431,7 +435,9 @@ public partial class NativeVrUiRoot : NOVRBehaviour
             return;
         }
 
-        if (Time.unscaledTime >= _pendingRecenterTime)
+        var ready = NOVRHeadsetData.HasFullPose && UnityEngine.XR.OpenXR.OpenXRUtility.IsSessionFocused &&
+            Vector3.ProjectOnPlane(NOVRHeadsetData.Rotation * Vector3.forward, Vector3.up).sqrMagnitude > .01f;
+        if (_centerCountdown.Tick(Time.unscaledTime, ready))
         {
             RecenterMenuImmediately();
             return;
@@ -454,15 +460,20 @@ public partial class NativeVrUiRoot : NOVRBehaviour
         else if (!_recenterPending)
         {
             _lastRecenterTenths = -1;
-            text = "VR CENTER";
+            text = ModConfiguration.Instance.SeatedSetupComplete.Value ? "VR CENTER" : "SIT & CENTER  ·  HOME";
+        }
+        else if (_centerCountdown.Waiting)
+        {
+            _lastRecenterTenths = -1;
+            text = NOVRHeadsetData.HasFullPose ? "FACE FORWARD IN VR" : "WAITING FOR TRACKING";
         }
         else
         {
-            var tenths = Mathf.RoundToInt(Mathf.Max(0f, _pendingRecenterTime - Time.unscaledTime) * 10f);
+            var tenths = Mathf.CeilToInt(_centerCountdown.Remaining * 10f);
             if (_lastRecenterTenths == tenths && _lastRecenterButtonText != null)
                 return;
             _lastRecenterTenths = tenths;
-            text = $"CENTER {tenths * 0.1f:0.0}";
+            text = $"FACE FORWARD  {tenths * 0.1f:0.0}";
         }
 
         if (_lastRecenterButtonText != text)
@@ -680,7 +691,7 @@ public partial class NativeVrUiRoot : NOVRBehaviour
 
         var textComponent = gameObject.AddComponent<Text>();
         textComponent.text = text;
-        textComponent.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        textComponent.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         textComponent.fontSize = fontSize;
         textComponent.alignment = alignment;
         textComponent.color = color;

@@ -44,14 +44,19 @@ internal sealed partial class WristMenu
         rect.sizeDelta = new Vector2(300, 42);
         ((RectTransform)label.transform).sizeDelta = new Vector2(282, 40);
         var button = rect.GetComponent<Button>();
-        NativeButtonFeedback.Configure(button, danger ? new Color(.36f, .13f, .10f) : new Color(.12f, .18f, .21f));
+        var link = title.EndsWith("›", StringComparison.Ordinal);
+        NativeButtonFeedback.Configure(button, danger ? new Color(.48f, .17f, .115f) :
+            link ? new Color(.09f, .235f, .302f) : RowColor);
+        if (link)
+            label.color = new Color(.78f, .96f, 1);
         return label;
     }
     private void Choice(Transform parent, string title, string[] options, Func<int> read, Action<int> write, float y, Func<int, bool>? canSelect = null)
     {
-        var label = ViewMenuControls.Text(parent, _font!, title, new Vector2(0, y + 22), new Vector2(620, 24), 19);
+        ViewMenuControls.Text(parent, _font!, title, new Vector2(0, y + 22), new Vector2(620, 24), 19);
         var width = (620 - (options.Length - 1) * 8f) / options.Length;
         var buttons = new Button[options.Length];
+        var marks = new Image[options.Length];
         for (var i = 0; i < options.Length; i++)
         {
             var index = i;
@@ -66,6 +71,11 @@ internal sealed partial class WristMenu
             ((RectTransform)text.transform).sizeDelta = new Vector2(width - 8, 36);
             text.fontSize = 18;
             buttons[i] = rect.GetComponent<Button>();
+            // Hover can brighten an unselected choice. Keep a distinct
+            // marker on the saved value, using the same cue as page tabs.
+            marks[i] = ViewMenuControls.Panel(rect, "Current choice", new Vector2(0, -16),
+                new Vector2(width - 14, 3), ViewMenuControls.Mint);
+            marks[i].enabled = false;
         }
         var shown = int.MinValue;
         _settingRefresh.Add((parent.gameObject, () =>
@@ -77,9 +87,11 @@ internal sealed partial class WristMenu
                 return;
             shown = selected;
             for (var i = 0; i < buttons.Length; i++)
+            {
+                marks[i].enabled = i == selected;
                 NativeButtonFeedback.Configure(buttons[i], i == selected ? ViewMenuControls.Accent : new Color(.11f, .16f, .19f));
-        }
-        ));
+            }
+        }));
     }
     private void CompactAction(Text label, int column, int count)
     {

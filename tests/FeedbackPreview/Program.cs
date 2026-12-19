@@ -15,7 +15,7 @@ var left = new InputDevice(11, leftOutput);
 var right = new InputDevice(22, rightOutput);
 void Reset()
 {
-    UnityEngine.Time.unscaledTime += 10f;
+    UnityEngine.Time.realtimeSinceStartup += 10f;
     leftOutput.Pulses.Clear();
     rightOutput.Pulses.Clear();
     InteractionAudio.Requests.Clear();
@@ -29,7 +29,7 @@ void Reset()
 }
 var presets = new[] {
     (InteractionCue.Touch, .16f, .025f), (InteractionCue.Grab, .35f, .045f),
-    (InteractionCue.Switch, .5f, .065f), (InteractionCue.Detent, .65f, .075f)
+    (InteractionCue.Switch, .52f, .034f), (InteractionCue.Detent, .67f, .092f)
 };
 foreach (var (cue, amplitude, duration) in presets)
     Check(cue + " sample uses its shared pulse and actual sound cue", () =>
@@ -168,7 +168,22 @@ Check("Adjusted strength is used at click completion", () =>
     button.Play();
     Near(leftOutput.Pulses.Single().amplitude, .175f);
 });
-Check("A non-preview cue never reaches haptics or sound through the preset API", () =>
+Check("Panel click, named handle grab and release use distinct shared presets on the selected hand", () =>
+{
+    Reset();
+    InteractionHaptics.Pulse(right, InteractionCue.Click);
+    InteractionHaptics.Pulse(right, cue: InteractionCue.Grab);
+    InteractionHaptics.Pulse(right, InteractionCue.Release);
+    Assert(leftOutput.Pulses.Count == 0 && rightOutput.Pulses.Count == 3);
+    Near(rightOutput.Pulses[0].amplitude, .18f * 1.5f);
+    Near(rightOutput.Pulses[0].duration, .025f);
+    Near(rightOutput.Pulses[1].amplitude, .35f * 1.5f);
+    Near(rightOutput.Pulses[1].duration, .045f);
+    Near(rightOutput.Pulses[2].amplitude, .12f * 1.5f);
+    Near(rightOutput.Pulses[2].duration, .02f);
+    Assert(InteractionAudio.Requests.Select(x => x.cue).SequenceEqual(new[] { InteractionCue.Click, InteractionCue.Grab, InteractionCue.Release }));
+});
+Check("An unsupported cue never reaches haptics or sound through the preset API", () =>
 {
     Reset();
     InteractionHaptics.Pulse(left, InteractionCue.Eject);
@@ -203,6 +218,19 @@ Check("Stick movement pulses use the strength setting without producing interact
     InteractionHaptics.PulseOnly(right, .42f, .06f);
     Assert(rightOutput.Pulses.Count == 0 && InteractionAudio.Requests.Count == 0);
 });
+Check("Reach is silent, lighter than a grab and yields to a press on that hand only", () =>
+{
+    Reset();
+    InteractionHaptics.Pulse(left, InteractionCue.Click);
+    InteractionHaptics.Reach(left);
+    InteractionHaptics.Reach(right);
+    Assert(leftOutput.Pulses.Count == 1 && rightOutput.Pulses.Count == 1);
+    Near(rightOutput.Pulses.Single().amplitude, .16f * 1.5f);
+    Near(rightOutput.Pulses.Single().duration, .025f);
+    Assert(InteractionAudio.Requests.Single().cue == InteractionCue.Click);
+    InteractionHaptics.Pulse(right, InteractionCue.Grab);
+    Assert(rightOutput.Pulses[1].amplitude > rightOutput.Pulses[0].amplitude);
+});
 Check("Soft stick motion preserves unfinished grab feedback on that hand only", () =>
 {
     Reset();
@@ -212,10 +240,10 @@ Check("Soft stick motion preserves unfinished grab feedback on that hand only", 
     Assert(leftOutput.Pulses.Count == 1 && rightOutput.Pulses.Count == 1);
     Near(rightOutput.Pulses[0].amplitude, .03f);
     Assert(InteractionAudio.Requests.Count == 1);
-    UnityEngine.Time.unscaledTime += .03f;
+    UnityEngine.Time.realtimeSinceStartup += .03f;
     InteractionHaptics.PulseMotion(left, .02f, .025f);
     Assert(leftOutput.Pulses.Count == 1);
-    UnityEngine.Time.unscaledTime += .02f;
+    UnityEngine.Time.realtimeSinceStartup += .02f;
     InteractionHaptics.PulseMotion(left, .02f, .025f);
     Assert(leftOutput.Pulses.Count == 2);
 });
@@ -223,13 +251,13 @@ Check("Soft movement overlap never locks out another movement pulse or a stronge
 {
     Reset();
     InteractionHaptics.PulseMotion(left, .015f, .025f);
-    UnityEngine.Time.unscaledTime += .01f;
+    UnityEngine.Time.realtimeSinceStartup += .01f;
     InteractionHaptics.PulseMotion(left, .02f, .025f);
     Assert(leftOutput.Pulses.Count == 2 && InteractionAudio.Requests.Count == 0);
     InteractionHaptics.Pulse(left, InteractionCue.Detent);
     Assert(leftOutput.Pulses.Count == 3 && InteractionAudio.Requests.Count == 1);
-    Near(leftOutput.Pulses[2].amplitude, .975f);
-    UnityEngine.Time.unscaledTime += .03f;
+    Near(leftOutput.Pulses[2].amplitude, 1f);
+    UnityEngine.Time.realtimeSinceStartup += .03f;
     InteractionHaptics.PulseMotion(left, .02f, .025f);
     Assert(leftOutput.Pulses.Count == 3);
 });
@@ -241,10 +269,10 @@ Check("Silent priority feedback also protects its duration without changing exis
     Assert(rightOutput.Pulses.Count == 2 && InteractionAudio.Requests.Count == 0);
     Near(rightOutput.Pulses[0].amplitude, .6f);
     Near(rightOutput.Pulses[1].amplitude, .45f);
-    UnityEngine.Time.unscaledTime += .04f;
+    UnityEngine.Time.realtimeSinceStartup += .04f;
     InteractionHaptics.PulseMotion(right, .02f, .025f);
     Assert(rightOutput.Pulses.Count == 2);
-    UnityEngine.Time.unscaledTime += .05f;
+    UnityEngine.Time.realtimeSinceStartup += .05f;
     InteractionHaptics.PulseMotion(right, .02f, .025f);
     Assert(rightOutput.Pulses.Count == 3);
 });
@@ -290,7 +318,7 @@ Check("Clock rewind clears stale reservations and controller replacement keeps i
     var replacement = new InputDevice(33, rightOutput);
     InteractionHaptics.PulseMotion(replacement, .02f, .025f);
     Assert(rightOutput.Pulses.Count == 1);
-    UnityEngine.Time.unscaledTime -= 1f;
+    UnityEngine.Time.realtimeSinceStartup -= 1f;
     InteractionHaptics.PulseMotion(left, .02f, .025f);
     Assert(leftOutput.Pulses.Count == 2);
 });
@@ -311,7 +339,7 @@ Check("Priority reservations use public device equality across copies and four d
         InteractionHaptics.PulseMotion(sameHandle, .02f, .025f);
         Assert(outputs[i].Pulses.Count == 1);
     }
-    UnityEngine.Time.unscaledTime += .1f;
+    UnityEngine.Time.realtimeSinceStartup += .1f;
     for (var i = 0; i < devices.Length; i++)
     {
         InteractionHaptics.PulseMotion(devices[i], .02f, .025f);

@@ -43,6 +43,7 @@ internal static class ControllerDiagramModel
         ControllerActionId.NextCountermeasure => "Next CM",
         ControllerActionId.Brake => "Brake",
         ControllerActionId.Map => "Map",
+        ControllerActionId.MapCancel => "Map undo",
         ControllerActionId.WristMenu => "View",
         ControllerActionId.Gear => "Gear",
         ControllerActionId.Radar => "Radar",

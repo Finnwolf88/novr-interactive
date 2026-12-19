@@ -29,10 +29,52 @@ internal readonly struct ControllerCallout
     }
 }
 
+// Physical map shortcuts for one hand. The close and cancel buttons follow
+// flight roles, while the order buttons follow the laser. Both hint views
+// use this same description, including when no SteamVR model is available.
+internal readonly struct MapShortcuts
+{
+    internal readonly ControllerButton Close, Cancel;
+    internal readonly bool CanOrder, PrimaryOrder;
+
+    internal MapShortcuts(bool left, bool frame, bool stickLeft, ControllerActionBinding close,
+        ControllerActionBinding cancel, bool canOrder, bool primaryOrder)
+    {
+        ControllerButton Resolve(ControllerActionBinding binding) =>
+            ControllerBindingDefaults.ResolveLeft(binding.Hand, stickLeft) == left
+                ? ControllerButtonNames.Resolve(binding.Button, frame) : ControllerButton.None;
+        Close = Resolve(close);
+        Cancel = Resolve(cancel);
+        CanOrder = canOrder;
+        PrimaryOrder = canOrder && primaryOrder;
+    }
+
+    internal string? Action(ControllerButton button, bool pointer) =>
+        button == ControllerButton.None ? null :
+        button == Close ? "Close map" :
+        button == Cancel ? "Tap to undo last target\nHold to clear all targets" :
+        pointer && PrimaryOrder && button == ControllerButton.Primary ? "Give order" : null;
+
+    internal string Caption(bool left, bool frame, bool pointer)
+    {
+        string Button(ControllerButton button) => ControllerDiagramModel.ShortButton(button, left,
+            frame ? ControllerBindingProfile.Frame : ControllerBindingProfile.Touch);
+        var text = pointer ? "Stick up/down · Zoom" : "Stick · Pan";
+        if (Close != ControllerButton.None)
+            text += "\n" + Button(Close) + " · Close map";
+        if (Cancel != ControllerButton.None)
+            text += "\n" + Button(Cancel) + " · Undo / hold to clear";
+        if (CanOrder)
+            text += !pointer ? "\nHold grip · Append" :
+                PrimaryOrder ? "\nGrip or " + Button(ControllerButton.Primary) + " · Order" : "\nGrip · Order";
+        return text;
+    }
+}
+
 // What the buttons of the shown controller do on the current screen. In the
 // menus that is pointing, selecting and scrolling; aircraft selection adds
 // walking around the aircraft, turning and the quick wheel; the full-screen
-// map has its two thumbsticks and the button that closes it. Flight bindings
+// map has navigation, orders and target cancellation. Flight bindings
 // are not listed: there is nothing to fly on these screens. Part names are the
 // ones in SteamVR's model descriptions, so a label always points at the real
 // button of the controller in the player's hand.
@@ -99,29 +141,14 @@ internal static class ControllerCallouts
         };
     }
 
-    // pointerHand: this hand's laser is the one driving the menu. Pressing the
-    // other hand's trigger takes the pointer over; at aircraft selection the
-    // hand without the pointer walks. frame, stickLeft (a left-handed cockpit)
-    // and get (the player's bindings) are only needed on the map, to find the
-    // button that closes it and which thumbstick zooms.
-    internal static List<ControllerCallout> Build(IEnumerable<string> parts, ControllerHintContext context, bool left, bool pointerHand,
-        bool frame = false, bool stickLeft = false, Func<ControllerActionId, ControllerActionBinding>? get = null)
+    internal static List<ControllerCallout> Build(IEnumerable<string> parts, ControllerHintContext context, bool left,
+        bool pointerHand, bool frame = false, MapShortcuts shortcuts = default)
     {
         var result = new List<ControllerCallout>();
         if (context == ControllerHintContext.None)
             return result;
         var selection = context == ControllerHintContext.AircraftSelection;
         var map = context == ControllerHintContext.Map;
-        var profile = frame ? ControllerBindingProfile.Frame : ControllerBindingProfile.Touch;
-        bool ClosesMap(ControllerButton button)
-        {
-            if (!map || get == null)
-                return false;
-            foreach (var action in ControllerDiagramModel.Assigned(left, button, profile, stickLeft, get))
-                if (action == ControllerActionId.Map)
-                    return true;
-            return false;
-        }
         foreach (var part in parts)
         {
             if (part == "trigger")
@@ -132,10 +159,8 @@ internal static class ControllerCallouts
             if (part == "thumbstick")
             {
                 var lines = new List<string>();
-                // Same rule as ControllerMapPatch: the stick hand zooms the
-                // map, the other hand moves it.
                 if (map)
-                    lines.Add(left == stickLeft ? "Up / down: zoom map" : "Move map");
+                    lines.Add(pointerHand ? "Up / down: zoom map" : "Move map");
                 else if (pointerHand)
                     lines.Add("Up / down: scroll");
                 else if (selection)
@@ -155,19 +180,24 @@ internal static class ControllerCallouts
             }
             if (!map)
                 continue;
-            // The one binding that matters on the map: the button that closes it.
-            if (part == "dpad" && frame && left)
+            if (part == "button_grip" && shortcuts.CanOrder)
             {
-                foreach (var (arrow, direction) in DpadDirections)
-                    if (ClosesMap(direction))
-                    {
-                        result.Add(new ControllerCallout(part, "D-pad " + arrow, "Close map"));
-                        break;
-                    }
+                result.Add(new ControllerCallout(part, "Grip", pointerHand ? "Give order" : "Hold to append waypoint"));
                 continue;
             }
-            if (TryGetButton(part, frame, left, out var button) && ClosesMap(button))
-                result.Add(new ControllerCallout(part, ControllerButtonNames.Describe(button, left, frame), "Close map"));
+            if (part == "dpad" && frame && left)
+            {
+                // One mesh can carry several directions. Use a single leader.
+                var actions = new List<string>();
+                foreach (var (arrow, direction) in DpadDirections)
+                    if (shortcuts.Action(direction, pointerHand) is string detail)
+                        actions.Add(arrow + " " + detail);
+                if (actions.Count > 0)
+                    result.Add(new ControllerCallout(part, "D-pad", string.Join("\n", actions)));
+                continue;
+            }
+            if (TryGetButton(part, frame, left, out var button) && shortcuts.Action(button, pointerHand) is string action)
+                result.Add(new ControllerCallout(part, ControllerButtonNames.Describe(button, left, frame), action));
         }
         return result;
     }

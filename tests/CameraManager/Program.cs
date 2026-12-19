@@ -1,3 +1,6 @@
+using NuclearOption.Effects.VolumetricClouds;
+using NOVR;
+using UnityEngine.XR;
 using System.Reflection;
 using NOVR.VrCamera;
 using UnityEngine;
@@ -48,6 +51,7 @@ Check(child.gameObject.Count<StereoCamera>() == 1, "Destroyed child wrapper can 
 
 var main = Make("Main Camera");
 main.tag = "MainCamera";
+main.gameObject.AddComponent<VolumetricCloudCamera>();
 main.fieldOfView = 75;
 var stateManager = main.gameObject.AddComponent<CameraStateManager>();
 stateManager.mainCamera = main;
@@ -66,6 +70,9 @@ Check(tracked != null && !main.enabled && tracked.enabled, "Main root transfers 
 Check(ReferenceEquals(stateManager.mainCamera, tracked), "CameraStateManager.mainCamera binds to the tracked view during rig setup");
 Check(tracked.fieldOfView == 75 && tracked.tag == "MainCamera" && main.tag == "Untagged", "Native camera settings and main ownership preserved");
 Check(tracked.GetComponent<UniversalAdditionalCameraData>()!.cameraStack.Single() == overlay, "Native overlay stack is copied intact");
+Check(tracked.gameObject.Count<VolumetricCloudCamera>() == 1 && main.gameObject.Count<VolumetricCloudCamera>() == 1 &&
+      cockpit.gameObject.Count<VolumetricCloudCamera>() == 0 && overlay.gameObject.Count<VolumetricCloudCamera>() == 0,
+    "Cloud rendering follows the tracked base camera without modifying overlays or the native marker");
 var trackedData = tracked.GetComponent<UniversalAdditionalCameraData>()!;
 Check(trackedData.antialiasing == AntialiasingMode.None,
     "By default the tracked view skips the native camera's costly post-process anti-aliasing");
@@ -105,6 +112,31 @@ Check(tracked.gameObject.Count<VrCockpitNearClip>() == 1, "Tracked main view own
 Check(tracked.gameObject.Count<VrFarClip>() == 1, "Tracked main view owns exactly one far-plane lease");
 Check(VrCameraManager.IgnoredCameras.Contains(main) && VrCameraManager.IgnoredCameras.Contains(tracked), "Both live main-camera owners remain registered");
 
+Check(tracked.gameObject.Count<VolumetricCloudCamera>() == 1, "Re-enabling the root cannot duplicate the marker");
+var desktopOffset = new Vector3(.13f, -.08f, .04f);
+var desktopRotation = new Quaternion(0, .6f, 0, .8f);
+var headOffset = new Vector3(.05f, .1f, -.02f);
+main.transform.localPosition = desktopOffset;
+main.transform.localRotation = desktopRotation;
+tracked.transform.localPosition = headOffset;
+CameraStateManager.cameraMode = CameraMode.cockpit;
+XRSettings.enabled = false;
+Check(!VrCockpitPose.Apply(stateManager, true) && main.transform.localPosition == desktopOffset &&
+      main.transform.localRotation == desktopRotation, "Flat mode preserves desktop tracking");
+XRSettings.enabled = true;
+CameraStateManager.cameraMode = CameraMode.external;
+Check(!VrCockpitPose.Apply(stateManager, true), "A cockpit exit during native update leaves the external rig untouched");
+CameraStateManager.cameraMode = CameraMode.cockpit;
+stateManager.mainCamera = main;
+Check(!VrCockpitPose.Apply(stateManager, true), "A native root without a tracked view retains desktop tracking");
+stateManager.mainCamera = tracked;
+Check(VrCockpitPose.Apply(stateManager, false) && main.transform.localPosition == Vector3.zero &&
+      main.transform.localRotation == Quaternion.identity && tracked.transform.localPosition == headOffset,
+    "Only the intermediate desktop transform is neutralized");
+Check(NOVRHeadsetData.Translations == 0 && NOVRHeadsetData.Rotations == 0, "No incidental recenter");
+Check(VrCockpitPose.Apply(stateManager, true) && NOVRHeadsetData.Translations == 1 && NOVRHeadsetData.Rotations == 1,
+    "The cockpit center action recalibrates both translation and yaw");
+XRSettings.enabled = false;
 var menu = Make("Menu Camera");
 update();
 update();
@@ -170,6 +202,7 @@ nextStateManager.mainCamera = nextMain;
 SceneSingleton<CameraStateManager>.i = nextStateManager;
 update();
 var nextTracked = VrCameraManager.GetTrackedMainCamera(nextMain.gameObject)!;
+Check(nextTracked.gameObject.Count<VolumetricCloudCamera>() == 0, "An unmarked scene camera remains unmarked");
 var nextTrackedData = nextTracked.GetComponent<UniversalAdditionalCameraData>()!;
 Check(nextTracked != null && !ReferenceEquals(nextTracked, tracked) &&
       ReferenceEquals(nextStateManager.mainCamera, nextTracked) &&

@@ -4,6 +4,14 @@ NOVR adapts the running game's cameras, controls and UI. Native aircraft logic
 and cockpit displays remain authoritative. Start with [CONTRIBUTING](../CONTRIBUTING.md)
 for builds and [verification](VERIFICATION.md) for executable checks and their limits.
 
+## 0.35 preview
+
+`NOVR_UNITY6` selects the 0.35 runtime. The preview keeps the tracked camera child, copies the volumetric cloud marker and neutralizes the extra desktop view offset only in an active XR cockpit. `LegacyHudSession` temporarily selects the native legacy HUD and restores the prior mode on release. Native physical HUD stereo is pending.
+
+`LocalActionPatches` redirects button queries only inside the pilot, combat HUD and cancel handler. `LocalActionInput` always checks physical input first and accepts a VR supplement only for the current local sample. The throttle prefix seeds the native accumulator for first use. The game owns ignition and HUD boot.
+
+`FlightControlMath.SampleStick` outputs command and physical angle separately. `StickPose` reconstructs the shaft from both projected angles, then adds twist. The grip socket uses the same pivot as the model. `HandArticulation` tracks independent filtered digit channels even during attachment. `SleeveComfort` limits cloth roll and controls the visibility of opt-in sleeve meshes.
+
 ## Startup and ownership
 
 1. [`NOVR.Patcher`](../NOVR.Patcher/Patcher.cs) installs the XR payload before
@@ -134,11 +142,10 @@ Ownership checks and release gates matter as much as numeric order.
 | `CockpitProfiles` | -1300 / Update | Selects the current aircraft/slot and placement state before consumers. |
 | [`CockpitHudWidgets`](../NOVR/VrUi/Widgets/CockpitHudWidgets.cs) | -1260 / Update | Requires a valid cockpit/camera space to show widgets; tracked focus, unpaused input and closed menus additionally gate editing. Claims widget/corner/appearance hands before handle placement. |
 | [`CockpitLayout`](../NOVR/Profiles/CockpitLayout.cs), [`NativeHandOptionWheel`](../NOVR/VrUi/RadialMenu/NativeHandOptionWheel.cs) | -1250 / Update | Layout yields a hand already editing a widget. The wheel requires a free hand, live cockpit and no layout/menu/full-map conflict; ownership persists through cancellation/neutral handoff. These equal-order components must not rely on ordering between themselves. |
-| [`CockpitMapInteraction`](../NOVR/VrUi/Map/CockpitMapInteraction.cs) | -1240 / Update | Direct fingertip contacts require a visible cockpit map and free interaction context. Thumbstick reservation survives until neutral handoff; navigation is updated again by `ControllerActions` after current-frame grip sampling. |
 | [`MotionFlightController`](../NOVR/FlightControls/MotionFlightController.cs) | -1200 / Update | Requires enabled motion controls, a live local pilot, attached cockpit, tracked camera/headset and enabled flight input. Menus/layout suspend grips. NOVR's one-hand wheel can coexist with the other flight hand. |
 | [`HelmetNightVision`](../NOVR/Input/Gestures/HelmetNightVision.cs) | -1175 / Update | A free hand at the brow may own trigger input; held handles, wheel, editing, menus, pause and the full map exclude it. |
-| [`WristMenu`](../NOVR/VrUi/ViewMenu/WristMenu.cs) | -1100 / Update | Opens View in cockpit context; outside it, the same request can open the recovery map. Respects wheel/map reservations. |
-| [`ControllerActions`](../NOVR/Input/ControllerActions.cs) | -1050 / Update | Grip-bound actions respect wheel/map ownership and binding changes. Recovery-map availability deliberately does not require a surviving aircraft or held handle. Queued native actions have a separate, stricter flight context. |
+| [`WristMenu`](../NOVR/VrUi/ViewMenu/WristMenu.cs) | -1100 / Update | Opens View in cockpit context; outside it, the same request can open the recovery map. Respects wheel ownership. |
+| [`ControllerActions`](../NOVR/Input/ControllerActions.cs) | -1050 / Update | Grip-bound actions respect wheel ownership and binding changes. Recovery-map availability deliberately does not require a surviving aircraft or held handle. Queued native actions have a separate, stricter flight context. |
 | [`VrUiCursor`](../NOVR/VrUi/Input/VrUiCursor.cs) / [`ControllerUiPointer`](../NOVR/VrUi/Input/ControllerUiPointer.cs) | -1000 / Update | Runs for interactive UI, including native menus outside flight. Pointer ownership changes on actual input, not ray hover; helmet/wheel hands are excluded. Cancel captures when their page or target disappears. |
 | [`PilotHandVisuals`](../NOVR/Hands/PilotHandVisuals.cs), `PilotHandUiDepth` | 10000, 11000 / LateUpdate | Render poses, arm solving and depth handling follow input sampling. They do not decide flight or contact input. |
 
@@ -162,7 +169,9 @@ examples of state that must be discarded when its original context disappears.
   [`PilotSleeves`](../NOVR/Hands/PilotSleeves.cs), which owns the copied arm bones,
   fitted meshes, sleeve solving and bounds. Immutable arm bind poses and private
   elbow support bones keep native head-turn animation and deep bends from
-  twisting the cloth. Sleeve and hand-depth copies retain matching skinning
+  twisting the cloth. Two additional private bones carry the shoulder fabric
+  back toward the seat. Only distance to the fabric affects the headset
+  clearance check. Sleeve and hand-depth copies retain matching skinning
   quality. Its native pilot and hand-material
   owner are borrowed; failed creation releases the partial sleeve resources.
   Snapped/smoothed
@@ -223,12 +232,27 @@ minimized cockpit map, where native code would show it for its one-second refres
 `HitMarkerViewPositionPatch` projects hit markers like unit markers instead of
 screen pixels.
 
-`NativeMessageFeedPatch` observes the native feed’s refresh into weakly keyed text
-snapshots. This avoids the installed TMP StringBuilder getter returning stale
-text on later reads. Native queues, filtering, delayed radio lines and expiry
-remain authoritative. Compact notification visibility is separate from ownership:
-opening a radial/menu/map must not reveal the original floating feed. Opening
-chat restores its native message history.
+The 0.35 preview uses a reversible `LegacyHudSession` during XR. The three
+movable panels are Map, Weapons and Kill feed. `StockHudLayout` selects
+seated offsets on initial placement and explicit preview resets only.
+`CockpitStatusSources` borrows the entire native HMDCenter/TopRightPanel,
+keeping its child positions. New layouts hide that panel. On the legacy
+path `LegacyWeaponIndicators` fills the dormant aircraft HUD slots with
+live values. It respects the native hidden setting and restores every
+changed graphic when relinquishing the slots. Mission text, damage,
+missile and EW warnings continue through the game.
+
+`NativeMessageFeedPatch` observes refreshes into weakly keyed text snapshots.
+The cockpit mirror uses only `MessageUI.killFeedText`. Game filters and
+expiry remain authoritative. The minimap face is passive and follows ownship.
+The full map owns pan, zoom, unit selection and orders.
+
+`PilotMotionInputPatch` zeros the mouse joystick position at
+`FlightHud.SetVirtualJoystick` while XR and motion controls are enabled. The
+game uses that position for the reticle indicator, pitch, roll and ground
+steering. A prefix on `PlayerAxisControls` clears stale offsets even during
+Free Look, which skips the HUD write. Neither hook changes saved mouse
+settings or consumes the shared pan and tilt axes.
 
 `NativeVrUiRoot.Lifetime` releases discovery, callbacks and pending recenter input
 when its presentation ends, while suspended panels keep their selections.
@@ -332,23 +356,14 @@ cross-feature framework.
 
 ## Rendering cost
 
-The game's shaders contain no single-pass stereo variants (checked across every
-compiled variant in the player data), so VR draws each eye as a separate camera
-pass; `NOVR.Patcher` and `XrPluginOpenXrToggler` force that mode. Work that is
-the same for both eyes is therefore the main thing a mod can still remove:
+The preview requests OpenXR multipass. Run performance checks against the Unity 6 player before enabling any rendering shortcuts.
 
 - NOVR's interface camera (`NOUIManager.ConfigureUiOnly`) asks for no depth
   texture, colour copy or shadows. The game's pipeline enables all three for
   every camera, and each stacked camera otherwise resolves the multisampled
   depth buffer again for each eye.
-- [`SharedEyeShadows`](../NOVR/Rendering/SharedEyeShadows.cs) (on by default)
-  keeps the first eye's sun shadow map for the second eye. The pass still runs,
-  because URP resets the shadow keywords for every camera, but it neither clears
-  nor redraws the map. It falls back to normal rendering unless the same pass
-  rendered the same camera's first eye in the same frame.
-- [`CockpitScreenCadence`](../NOVR/Rendering/CockpitScreenCadence.cs) (on by
-  default) alternates rendering the cockpit's tactical screen and target camera
-  across frames so both do not render on the same VR frame.
+- Legacy `SharedEyeShadows` is excluded from this build. Unity controls both shadow passes.
+- [`CockpitScreenCadence`](../NOVR/Rendering/CockpitScreenCadence.cs) is opt-in. It alternates the cockpit tactical screen and target camera across frames.
 - `HUDUnitMarkerViewPositionPatch` runs for every unit marker on every frame. It
   reads private fields through field-reference delegates and captures both
   camera poses once per `CombatHUD.UpdateMarkers` call
@@ -371,8 +386,8 @@ either hierarchy costs time in proportion to the size of the mission.
   its widget, so toggling an icon needs no scan.
 - Periodic searches of the HUD go through
   [`HudHierarchy`](../NOVR/VrUi/Shared/HudHierarchy.cs), which leaves the marker
-  layer out. Prefer not searching at all: the weapon widget is read from
-  `CombatHUD.weaponState`, readable panels register themselves in
+  layer out. Prefer not searching at all: the weapons panel is resolved from
+  `FlightHud.HMDCenter`, readable panels register themselves in
   `HudReadability.Panels`, and the airbase overlay is found once per HUD.
 - [`BorrowedLayers`](../NOVR/VrUi/Shared/BorrowedLayers.cs) moves a borrowed
   widget's objects to its slot's layer. Objects it has already moved are
@@ -414,7 +429,9 @@ A change to any of these needs the engine, not only the doubles: the unit
 suites record what each engine call was asked to do, and cannot tell whether
 a mipmap level holds the right pixels.
 
-## Optional foveated rendering
+## Legacy foveated rendering
+
+The following Unity 2022 implementation is excluded from the 0.35 runtime.
 
 `Rendering/FixedFoveationRuntime` probes native Windows/NVIDIA/D3D11 eligibility
 before explicitly loading the optional native payload. The native probe must

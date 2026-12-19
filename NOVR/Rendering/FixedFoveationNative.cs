@@ -14,6 +14,8 @@ internal sealed class FixedFoveationNative
     private readonly IntCall _enable;
     private readonly IntCall _diagnostics;
     private readonly Acquire _acquire;
+    private readonly Acquire? _acquireCloud;
+    internal bool SupportsClouds => _acquireCloud != null;
     private readonly Cancel _cancel;
     private readonly Report _report;
     private readonly byte[] _reportBuffer = new byte[4096];
@@ -44,6 +46,9 @@ internal sealed class FixedFoveationNative
         _enable = Export<IntCall>("SetEnabled");
         _diagnostics = Export<IntCall>("SetDiagnostics");
         _acquire = Export<Acquire>("AcquireScope");
+        var cloudExport = GetProcAddress(_library, "NovrFoveationAcquireCloudScope");
+        if (cloudExport != IntPtr.Zero)
+            _acquireCloud = (Acquire)Marshal.GetDelegateForFunctionPointer(cloudExport, typeof(Acquire));
         _cancel = Export<Cancel>("CancelScope");
         _report = Export<Report>("CopyReport");
         Callback = Export<Pointer>("GetRenderEventAndDataFunc")();
@@ -69,12 +74,16 @@ internal sealed class FixedFoveationNative
     internal IntPtr AcquireScope(int width, int height, int samples, int eye, float x, float y, FixedFoveationLevel level,
         float inner, float outer)
     {
-        // Mild/Balanced/Strong shade 1x1/1x1/2x2. Test levels request 1x1/2x2/4x4;
+        // Mild/Balanced/Strong shade 1x1/2x1/2x2. Test levels request 1x1/2x2/4x4;
         // native code caps the latter for MSAA/driver limits and reports it.
         // Radii arrive already scaled for this eye's FOV and gaze margins.
         return _acquire(IntPtr.Zero, (uint)width, (uint)height, (uint)samples, (uint)eye,
             x, y, inner, outer, (uint)level - 1, unchecked((uint)UnityEngine.Time.frameCount));
     }
+    internal IntPtr AcquireCloudScope(int width, int height, int eye, float x, float y, float inner, float outer) =>
+        _acquireCloud?.Invoke(IntPtr.Zero, (uint)width, (uint)height, 1, (uint)eye, x, y, inner, outer,
+            1, unchecked((uint)UnityEngine.Time.frameCount)) ?? IntPtr.Zero;
+
     internal void CancelScope(IntPtr packet) => _cancel(packet);
     internal string ReadReport()
     {
@@ -88,9 +97,9 @@ internal sealed class FixedFoveationNative
         var ntdll = GetModuleHandle("ntdll.dll");
         return ntdll != IntPtr.Zero && GetProcAddress(ntdll, "wine_get_version") != IntPtr.Zero;
     }
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "LoadLibraryExW")]
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true, EntryPoint = "LoadLibraryExW")]
     private static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetModuleHandleW")]
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "GetModuleHandleW")]
     private static extern IntPtr GetModuleHandle(string name);
     [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true)]
     private static extern IntPtr GetProcAddress(IntPtr module, string name);

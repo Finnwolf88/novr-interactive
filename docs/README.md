@@ -4,6 +4,7 @@ For the current build:
 
 - [Controller bindings and cockpit layout](CONTROLLER_BINDINGS.md)
 - [Hand fit and sleeve reach](HAND_FIT.md)
+- [Native Linux preview and Proton comparison](LINUX_PREVIEW.md)
 - [PC VR setup and performance on Windows and Linux/Proton](STEAM_FRAME.md)
 - [Mod compatibility guide (NOMM, Blueprinter, HUD & flight mods)](MOD_COMPATIBILITY.md)
 - [Building and contributing](../CONTRIBUTING.md)

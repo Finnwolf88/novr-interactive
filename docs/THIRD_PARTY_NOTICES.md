@@ -1,11 +1,17 @@
 # Third-party notices
 
+The native Linux kit includes a game-local Vulkan layer based on Stridemann's 2026 MIT-licensed `force_timeline_sem.c`. The source and license are in `provider/NOVR-Timeline/` in the kit and `native/linux-timeline/` in the source tree.
+
 Some bundled controller diagrams and XR runtime components carry separate third-party
 licenses; original mod source code and project-authored assets remain under the
 repository's [GPL-3.0-or-later](../LICENSE) license. This independent community mod is
 not affiliated with or endorsed by Shockfront Studios, Valve, Meta, Unity, Khronos, or NVIDIA.
 
 ## Upstream projects
+
+The Windows clean-install bundle includes [BepInEx 5.4.23.5](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.5) and its unmodified dependencies. The bundle includes notices for BepInEx, HarmonyX, Harmony, Mono.Cecil, MonoMod and [UnityDoorstop 4.5.0](https://github.com/NeighTools/UnityDoorstop/tree/v4.5.0) in `Documentation/Loader`, including the source archive for UnityDoorstop. The mod-only package omits the loader.
+
+The native Linux preview downloads [BepInEx 5.4.23.6](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.6) and [LinuxXR 0.3.3](https://github.com/Tyroonis/UnityXR-Linux/releases/tag/v0.3.3) separately. The latter is GPL-3.0-or-later with the upstream Unity linking permission. The LinuxXR archive contains the OpenXR loader and its license. The Linux kit uses the loader and license from this archive. Its modified LinuxXR provider and corresponding source, license, build instructions and third-party notices are under `provider/`. Both ordinary VR and opt-in gaze use this build.
 
 NOVR Interactive is forked from [NOVR](https://github.com/InfernoSuperNova/novr) by
 InfernoSuperNova (DeltaWing), Copyright (C) 2026 InfernoSuperNova (DeltaWing), based on

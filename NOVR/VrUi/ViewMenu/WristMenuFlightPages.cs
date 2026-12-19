@@ -13,9 +13,9 @@ internal sealed partial class WristMenu
     {
         _resetPage = Page("RESET SETUP");
         var parent = _resetPage.transform;
-        Label(_resetPage.transform, "Restore the default seat, stick and throttle\nfor this aircraft and handedness?\n\nYour saved handle positions will be replaced.\nOriginal cockpit instruments stay in place.", new Vector2(0, 45), new Vector2(510, 180), 21);
-        AddButton(parent, "Keep my setup", 0, 4, Back);
-        ActionButton(parent, "Reset seat & handles", 1, -51, ConfirmReset, true);
+        Label(parent, "Restore the default seat, stick and throttle\nfor this aircraft and handedness?\n\nYour saved handle positions will be replaced.\nOriginal cockpit instruments stay in place.", new Vector2(0, 65), new Vector2(600, 180), 21);
+        ActionButton(parent, "Keep my setup", 0, -72, Back);
+        ActionButton(parent, "Reset seat & handles", 1, -72, ConfirmReset, true);
     }
 
     private void BuildFlightActionsPage()
@@ -49,7 +49,7 @@ internal sealed partial class WristMenu
         _ejectPage = Page("EJECT");
         var parent = _ejectPage.transform;
         Label(_ejectPage.transform, "Eject from this aircraft?\nThis starts the game's ejection sequence.", new Vector2(0, 65), new Vector2(510, 120), 24);
-        AddButton(parent, "Cancel", 0, 4, Back);
+        ActionButton(parent, "Cancel", 0, -51, Back);
         ActionButton(parent, "Confirm eject", 1, -51, ConfirmEject, true);
     }
 
@@ -67,13 +67,18 @@ internal sealed partial class WristMenu
         Setting(parent, "Stick sensitivity", 23, 0, 1,
             () => Mathf.InverseLerp(MotionControlSettings.MaximumStickAngle, MotionControlSettings.MinimumStickAngle, motion.StickAngle.Value),
             value => motion.StickAngle.Value = Mathf.Round(Mathf.Lerp(MotionControlSettings.MaximumStickAngle, MotionControlSettings.MinimumStickAngle, value) * 2) * .5f,
-            _ => $"{MotionControlSettings.DefaultStickAngle / motion.StickAngle.Value:0.00}× / {motion.StickAngle.Value:0.#}°");
+            _ => $"{MotionControlSettings.DefaultStickAngle / motion.StickAngle.Value:0.00}× / {motion.StickAngle.Value:0.#}° full");
         Setting(parent, "Pitch / roll deadzone", motion.Deadzone, -45, Percent, .01f);
         Setting(parent, "Twist yaw deadzone", motion.YawDeadzone, -113, Percent, .01f);
         ActionButton(parent, "Throttle / collective  ›", 0, -175, () => ShowPage(_throttlePage!));
         ActionButton(parent, "Controller guide  ›", 1, -175, () => ShowPage(_helpPage!));
-        ActionButton(parent, "Reset response", 0, -223, () => { motion.StickAngle.Value = 25; motion.YawAngle.Value = 30; motion.Deadzone.Value = .06f; motion.YawDeadzone.Value = MotionControlSettings.DefaultYawDeadzone; motion.ResponseExponent.Value = 1.5f; motion.ThrottleTravel.Value = .12f; });
-        ViewMenuControls.Text(_controlsPage.transform, _font!, "Pedals: turn both yaw options off.", new Vector2(160, -223), new Vector2(300, 42), 16);
+        ActionButton(parent, "Reset response", 0, -223, () =>
+        {
+            motion.ResetResponse();
+            MotionFlightController.Instance?.ResetGrips();
+        });
+        Setting(parent, "Hand movement assist", motion.StickTranslationAssist, 1, -223,
+            () => MotionFlightController.Instance?.ResetGrips());
     }
 
     private void BuildThrottlePage()
@@ -85,9 +90,10 @@ internal sealed partial class WristMenu
         Setting(parent, "Toggle throttle grip", motion.ThrottleTapGrip, 0, 168, () => MotionFlightController.Instance?.ResetGrips());
         Setting(parent, "MIL power detent", motion.MilDetent, 1, 168);
         Setting(parent, "Throttle travel / collective lift", motion.ThrottleTravel, 94, Centimeters, .005f);
-        Note(parent, "Move forward to increase throttle; lift up for collective.\nMIL detent applies to afterburning aircraft.", 19, 60);
+        Note(parent, "Push the throttle forward or lift the collective.\nThe MIL detent applies to afterburning aircraft.", 19, 60);
         Section(parent, "Placement", -47);
-        Note(parent, "Use Edit layout to reposition the handle.\nGrip modes use one squeeze to hold, another to release.\nWith toggle grip off, keep squeezing to hold.", -113, 95);
-        ActionButton(parent, "Edit layout", 0, -202, StartOrResumeLayout);
+        Note(parent, "Use Edit layout in the cockpit to move the handle.\nWith toggle grip on, squeeze once to hold and again\nto release. Otherwise, keep squeezing to hold.", -113, 95);
+        var edit = ActionButton(parent, "Edit layout", 0, -202, StartOrResumeLayout);
+        _cockpitButtons.Add(edit.transform.parent.GetComponent<Button>());
     }
 }

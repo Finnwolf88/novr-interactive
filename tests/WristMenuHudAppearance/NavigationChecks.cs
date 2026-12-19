@@ -1,85 +1,81 @@
 using NOVR.MotionControls;
 using NOVR.VrUi;
+using Rect = NOVR.VrUi.WristMenuNavigation.ButtonRect;
 
 internal static class NavigationChecks
 {
     internal static void Run(Action<bool, string> check)
     {
-        const string home = "View";
+        const string home = "Quick";
         var history = new MenuHistory<string>(home);
-        var calls = new List<ViewMenuDestination>();
-        var actions = Enum.GetValues<ViewMenuDestination>().ToDictionary(destination => destination,
-            destination => (Action)(() => { calls.Add(destination); if (destination is not ViewMenuDestination.EditLayout and not ViewMenuDestination.Recenter) history.Push(destination.ToString()); }));
-        var buttons = new List<(WristMenuNavigation.Item item, Action click)>();
-        // This is the same builder and route table consumed by the runtime menu.
-        WristMenuNavigation.BuildHome((item, click) => buttons.Add((item, click)), actions);
-        check(calls.Count == 0 && history.Current == home, "Constructing View does not execute commands or navigate");
-        check(buttons.Count == Enum.GetValues<ViewMenuDestination>().Length, "Every current home destination has exactly one control");
-        check(buttons.Select(b => b.item.Destination).Distinct().Count() == buttons.Count, "No duplicated home destination replaces another setting");
-        check(buttons.Select(b => (b.item.Column, b.item.Row)).Distinct().Count() == buttons.Count, "Home controls have unique non-overlapping grid positions");
-        foreach (var button in buttons)
+        var sections = WristMenuNavigation.Sections;
+        var routes = sections.SelectMany(s => s.Tabs).Select(t => t.target).ToArray();
+        check(routes.Distinct().Count() == routes.Length && routes.Length == Enum.GetValues<ViewMenuDestination>().Length,
+            "Every settings destination has one visible rail or tab route");
+        var persistent = WristMenuNavigation.Footer.ToList();
+        for (int i = 0; i < sections.Count; i++)
         {
-            history.Home();
-            calls.Clear();
-            button.click();
-            check(calls.SequenceEqual(new[] { button.item.Destination }), "Home button invokes only its assigned production route: " + button.item.Destination);
-            if (button.item.OpensPage)
+            var entry = WristMenuNavigation.Rail(i);
+            check(entry.Width >= 180 && entry.Height >= 50, "Rail rows support pointing at arm's length");
+            persistent.Add(entry);
+        }
+        CheckGeometry(persistent);
+        foreach (var section in sections)
+        {
+            var controls = persistent.ToList();
+            check(section.Tabs.Length is >= 1 and <= 4, "All peer pages fit a single tab row");
+            for (int j = 0; j < section.Tabs.Length; j++)
             {
-                check(history.Current == button.item.Destination.ToString() && history.Trail.Count == 2, "Common settings open from View in one click without a settings hub: " + button.item.Destination);
+                var route = section.Tabs[j].target;
+                if (section.Tabs.Length > 1)
+                {
+                    var tab = WristMenuNavigation.Tab(j, section.Tabs.Length);
+                    check(tab.Width >= 140 && tab.Height >= 44 && tab.Y - tab.Height * .5f >= 240, "Tab row clears the page body");
+                    controls.Add(tab);
+                }
+                history.Push("Confirmation");
+                WristMenuNavigation.Switch(history, route.ToString());
+                check(history.Current == route.ToString() && history.Trail.Count <= 2, "Switching sections or tabs drops obsolete details");
                 history.Back();
-                check(history.Current == home && !history.CanBack, "Back from a direct setting returns to View");
+                check(history.Current == home && !history.CanBack, "One Back step returns to Quick view");
             }
-            else
-                check(history.Current == home, "Layout and recenter commands retain their callbacks instead of becoming empty pages");
+            CheckGeometry(controls);
         }
-        var cue = buttons.Single(b => b.item.Destination == ViewMenuDestination.LookCue);
-        check(cue.item.Row == 0, "Look-direction cue is visible in the first row");
-        history.Home();
-        calls.Clear();
-        cue.click();
-        cue.click();
-        check(history.Trail.Count == 2 && history.Current == ViewMenuDestination.LookCue.ToString(), "Repeated direct cue navigation cannot accumulate identical intermediary pages");
-        history.Home();
-        buttons.Single(b => b.item.Destination == ViewMenuDestination.Hud).click();
-        history.Push("Symbols & labels");
-        cue.click();
-        check(history.Current == ViewMenuDestination.LookCue.ToString(), "Cue remains accessible as a shared destination");
+        var quick = persistent.ToList();
+        foreach (var b in new[] { WristMenuNavigation.Recenter, WristMenuNavigation.EditLayout })
+            quick.Add(new Rect(b.X + WristMenuNavigation.ContentX, b.Y, b.Width, b.Height));
+        CheckGeometry(quick);
+        check(WristMenuNavigation.Recenter.Width > WristMenuNavigation.EditLayout.Width &&
+            WristMenuNavigation.Recenter.Height > WristMenuNavigation.Rail(0).Height,
+            "Recenter and layout are direct, visually differentiated commands");
+        foreach (var route in new[] { ViewMenuDestination.FlightActions, ViewMenuDestination.Layout,
+            ViewMenuDestination.Seat, ViewMenuDestination.Widgets, ViewMenuDestination.Profiles })
+            check(WristMenuNavigation.RequiresCockpit(route), "Cockpit-only route unavailable in spectator view");
+        check(!WristMenuNavigation.RequiresCockpit(ViewMenuDestination.Bindings), "Bindings still available outside cockpit");
+        WristMenuNavigation.Switch(history, "HUD");
+        history.Push("Symbols");
+        history.Push("Look cue");
+        history.Push("Targeting");
+        history.Push("Look cue");
         history.Back();
-        check(history.Current == "Symbols & labels", "Back from shared cue controls returns to the caller");
-        history.Home();
-        check(history.Current == home && history.Trail.Count == 1, "Home clears nested navigation in one action");
-        history.Push("Flight actions");
-        history.Push("Eject confirmation");
-        history.Home();
-        check(history.Current == home && !history.CanBack, "Reopening/home cannot leave an eject confirmation in history");
+        check(history.Current == "Symbols", "Reciprocal detail links collapse a loop and return to the invoking page");
+        history.Back();
+        check(history.Current == "HUD", "A link from HUD preserves the return path");
 
-        foreach (var button in buttons)
+        void CheckGeometry(IReadOnlyList<Rect> areas)
         {
-            var bounds = WristMenuNavigation.HomeBounds(button.item);
-            check(bounds.Width >= 300 && bounds.Height >= 42, "Flattening navigation preserves existing readable button size");
-            check(Math.Abs(bounds.X) + bounds.Width * .5f < WristMenuNavigation.PanelWidth * .5f &&
-                Math.Abs(bounds.Y) + bounds.Height * .5f < WristMenuNavigation.PanelHeight * .5f, "Every home control fits inside the existing panel without scrolling");
-            check(bounds.Y + bounds.Height * .5f < 199, "Home buttons remain below the section headings and status area");
-            for (var footer = 0; footer < 3; footer++)
-                check(!Overlaps(bounds, WristMenuNavigation.ButtonBounds(footer, 8, 3)), "Home controls never cover persistent Back/Home/Close");
-            foreach (var other in buttons.Where(b => b.item.Destination != button.item.Destination))
-                check(!Overlaps(bounds, WristMenuNavigation.HomeBounds(other.item)), "Direct routes have distinct physical click areas");
-        }
-        var recenter = buttons.Single(b => b.item.Destination == ViewMenuDestination.Recenter);
-        check(recenter.item.Row == 7 && !buttons.Any(b => b.item.Column == 0 && b.item.Row == 6), "Recenter action has a visual separation from navigation routes");
-        foreach (var destination in Enum.GetValues<ViewMenuDestination>())
-        {
-            var missing = new Dictionary<ViewMenuDestination, Action>(actions);
-            missing.Remove(destination);
-            var rejected = false;
-            try
+            for (int i = 0; i < areas.Count; i++)
             {
-                WristMenuNavigation.BuildHome((_, _) => { }, missing);
+                var a = areas[i];
+                check(Math.Abs(a.X) + a.Width * .5125f + 2 < WristMenuNavigation.PanelWidth * .5f &&
+                    Math.Abs(a.Y) + a.Height * .5125f + 2 < WristMenuNavigation.PanelHeight * .5f, "Hover outline stays inside menu");
+                for (int j = i + 1; j < areas.Count; j++)
+                {
+                    var b = areas[j];
+                    check(Math.Abs(a.X - b.X) >= (a.Width + b.Width) * .5f + 8 ||
+                        Math.Abs(a.Y - b.Y) >= (a.Height + b.Height) * .5f + 8, "Independent actions have separated click areas");
+                }
             }
-            catch (ArgumentException) { rejected = true; }
-            check(rejected, "A missing destination cannot silently create a dead View button");
         }
     }
-    private static bool Overlaps(WristMenuNavigation.ButtonRect a, WristMenuNavigation.ButtonRect b) =>
-        Math.Abs(a.X - b.X) < (a.Width + b.Width) * .5f && Math.Abs(a.Y - b.Y) < (a.Height + b.Height) * .5f;
 }

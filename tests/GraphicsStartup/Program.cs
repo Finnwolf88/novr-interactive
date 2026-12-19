@@ -59,6 +59,41 @@ Check(GraphicsStartupProtocol.BuildVrArguments(new[] { "-force-vulkan", "-screen
 Check(GraphicsStartupProtocol.IsNuclearOptionSteamContext("2168680", null) && GraphicsStartupProtocol.IsNuclearOptionSteamContext(null, "2168680"), "Steam app or game identity recognizes Nuclear Option");
 Check(!GraphicsStartupProtocol.IsNuclearOptionSteamContext(null, null) && !GraphicsStartupProtocol.IsNuclearOptionSteamContext("999", "999"), "untracked or other-game launch cannot trigger an automatic restart");
 
+var vulkanSelector = new[] { "-force-vulkan" };
+var previousVulkan = Environment.GetEnvironmentVariable(GraphicsStartupProtocol.ProtonVulkanVariable);
+try
+{
+    UnityEngine.SystemInfo.graphicsDeviceType = UnityEngine.Rendering.GraphicsDeviceType.Vulkan;
+    ProtonControllerCompatibility.Wine = true;
+    foreach (var value in new string?[] { null, "0", "true", " 1", "2" })
+    {
+        Environment.SetEnvironmentVariable(GraphicsStartupProtocol.ProtonVulkanVariable, value);
+        Check(!D3D11Startup.AllowProtonVulkan(vulkanSelector), "Proton Vulkan requires the exact opt-in");
+    }
+    Environment.SetEnvironmentVariable(GraphicsStartupProtocol.ProtonVulkanVariable, "1");
+    Check(D3D11Startup.AllowProtonVulkan(vulkanSelector), "Wine accepts the explicit Vulkan selector with the opt-in");
+    Check(D3D11Startup.AllowProtonVulkan(new[] { "-force-VULKAN", "-force-vulkan-layers", "layer" }),
+        "Vulkan layer options survive an explicit renderer choice");
+    foreach (var selectors in new[] { Array.Empty<string>(), new[] { "-force-vulkan-layers" },
+        new[] { "-force-d3d11", "-force-vulkan" }, new[] { "-force-vulkan", "-force-d3d12" } })
+        Check(!D3D11Startup.AllowProtonVulkan(selectors), "missing or conflicting renderer choice stays on the ordinary path");
+    ProtonControllerCompatibility.Wine = false;
+    Check(!D3D11Startup.AllowProtonVulkan(vulkanSelector), "native Windows retains Direct3D startup");
+    ProtonControllerCompatibility.Wine = true;
+    UnityEngine.Application.platform = UnityEngine.RuntimePlatform.LinuxPlayer;
+    Check(!D3D11Startup.AllowProtonVulkan(vulkanSelector), "native Linux retains independent startup");
+    UnityEngine.Application.platform = UnityEngine.RuntimePlatform.WindowsPlayer;
+    UnityEngine.SystemInfo.graphicsDeviceType = UnityEngine.Rendering.GraphicsDeviceType.Direct3D11;
+    Check(!D3D11Startup.AllowProtonVulkan(vulkanSelector), "the running graphics API must be Vulkan");
+}
+finally
+{
+    Environment.SetEnvironmentVariable(GraphicsStartupProtocol.ProtonVulkanVariable, previousVulkan);
+    ProtonControllerCompatibility.Wine = false;
+    UnityEngine.Application.platform = UnityEngine.RuntimePlatform.WindowsPlayer;
+    UnityEngine.SystemInfo.graphicsDeviceType = UnityEngine.Rendering.GraphicsDeviceType.Direct3D11;
+}
+
 var root = Path.Combine(Path.GetTempPath(), "novr-startup-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 try
@@ -69,8 +104,8 @@ try
     var calls = new List<string>();
     var ticks = DateTime.UtcNow.Ticks;
     GraphicsStartupContext Context(bool windows = true, bool d3d11 = false, bool headless = false, bool retry = false, bool steam = true,
-        string[]? arguments = null, string? executable = null) =>
-        new(windows, d3d11, headless, retry, steam, arguments ?? new[] { "-force-vulkan", "-screen-width", "1920" }, executable ?? exe, 42, ticks);
+        string[]? arguments = null, string? executable = null, bool protonVulkan = false) =>
+        new(windows, d3d11, headless, retry, steam, arguments ?? new[] { "-force-vulkan", "-screen-width", "1920" }, executable ?? exe, 42, ticks, protonVulkan);
     bool Start(GraphicsStartupContext context, string arguments)
     {
         Check(context.ProcessId == 42 && context.StartTicks == ticks, "parent identity reaches child-start boundary");
@@ -83,6 +118,10 @@ try
     Check(!Prepare(Context()) && calls.SequenceEqual(new[] { "start", "quit" }), "successful restart suppresses original initialization, starts before quit");
     calls.Clear();
     Check(Prepare(Context(d3d11: true)) && calls.Count == 0, "existing D3D11 process never restarts");
+    Check(Prepare(Context(protonVulkan: true)) && calls.Count == 0 && messages.Last().Contains("Proton Vulkan"),
+        "approved Proton Vulkan continues without starting a replacement");
+    Check(!Prepare(Context(protonVulkan: true, arguments: new[] { "-force-vulkan", "-novr-flat" })) && calls.Count == 0,
+        "Proton Vulkan preserves intentional flat sessions");
     Check(Prepare(Context(windows: false)) && calls.Count == 0, "non-Windows player left unchanged");
     Check(!Prepare(Context(headless: true)) && calls.Count == 0, "null renderer skips VR without restart");
     foreach (var flat in new[] { "-novr-flat", "-batchmode", "-nographics" })
@@ -119,6 +158,10 @@ try
         calls.SequenceEqual(new[] { "start", "quit" }) && started == "\"-screen-width\" \"1920\" -force-d3d11",
         "restart in VR drops the flat flag and selects Direct3D 11, whatever renderer the flat game used");
     Check(messages.Last().Contains("in VR"), "and is reported");
+    calls.Clear();
+    Check(Restart(Context(protonVulkan: true, arguments: new[] { "-novr-flat", "-force-vulkan", "-screen-width", "1920" }), false) == null &&
+        calls.SequenceEqual(new[] { "start", "quit" }) && started == "\"-screen-width\" \"1920\" -force-vulkan",
+        "approved Proton Vulkan survives a change from flat to VR");
     foreach (var flat in new[] { false, true })
     {
         var fallback = flat ? VrModeRestart.FlatFallback : VrModeRestart.VrFallback;
@@ -219,6 +262,23 @@ try
         Environment.GetEnvironmentVariable(GraphicsStartupProtocol.ParentStartVariable) == null, "actual preloader wrapper clears consumed identity metadata");
 }
 finally { Directory.Delete(root, true); }
+var requestFile = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+try
+{
+    var quits = 0;
+    string? Switch(string mode, bool flat) => VrModeRestart.RequestLauncherRestart(requestFile, mode, flat, () => quits++);
+    Check(Switch("vr", false) != null && !File.Exists(requestFile), "Reject mismatched mode");
+    Check(Switch("vr", true) == null && quits == 1 && File.ReadAllText(requestFile) == "flat\n", "Flat handoff");
+    Check(Switch("flat", false) != null && quits == 1 && File.ReadAllText(requestFile) == "flat\n", "Never overwrite an existing handoff");
+    File.Delete(requestFile);
+    Check(Switch("flat", false) == null && quits == 2 && File.ReadAllText(requestFile) == "vr\n", "VR handoff");
+    File.Delete(requestFile);
+    Check(VrModeRestart.RequestLauncherRestart(requestFile, "vr", true, () => throw new IOException()) != null &&
+        !File.Exists(requestFile), "Failed quit cannot leave a pending restart");
+}
+finally { File.Delete(requestFile); }
+
+ProtonVulkanExtensionChecks.Run(Check);
 Console.WriteLine($"Graphics startup: {checks} checks passed.");
 
 sealed class Parent : IStartupParent

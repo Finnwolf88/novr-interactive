@@ -5,7 +5,8 @@ namespace NOVR.MotionControls;
 
 public sealed class MotionControlSettings
 {
-    internal const float MinimumStickAngle = 5f, MaximumStickAngle = 60f, DefaultStickAngle = 25f;
+    internal const float MinimumStickAngle = 5f, MaximumStickAngle = 60f, DefaultStickAngle = 15f;
+    internal const float DefaultStickDeadzone = .06f;
     internal const float DefaultYawDeadzone = .15f;
     internal const float DefaultGrabRadius = .15f;
     public readonly ConfigEntry<bool> Enabled;
@@ -13,8 +14,9 @@ public sealed class MotionControlSettings
     public readonly ConfigEntry<Vector3> StickPosition;
     public readonly ConfigEntry<Vector3> ThrottlePosition;
     public readonly ConfigEntry<float> StickAngle;
+    public readonly ConfigEntry<bool> StickTranslationAssist;
     public readonly ConfigEntry<float> Deadzone, YawDeadzone;
-    public readonly ConfigEntry<float> ResponseExponent;
+    public readonly ConfigEntry<float> ResponseExponent, RollCenterSensitivity;
     public readonly ConfigEntry<float> ThrottleTravel;
     public readonly ConfigEntry<float> GrabRadius;
     public readonly ConfigEntry<bool> ThumbstickYaw, TwistYaw;
@@ -31,14 +33,27 @@ public sealed class MotionControlSettings
         LeftHanded = config.Bind(section, "Left Handed", false, "Use the left hand for the stick and the right for the throttle. Mirror both control models and their saved positions; keep the seat in place.");
         StickPosition = config.Bind(section, "Stick Position", new Vector3(0.22f, -0.36f, 0.32f), "Legacy global stick placement entry. Current positions are saved per aircraft and layout slot in cockpit-fixed meters. Use F8 or View > Edit layout to move the stick.");
         ThrottlePosition = config.Bind(section, "Throttle Position", new Vector3(-0.24f, -0.36f, 0.32f), "Legacy global throttle placement entry. Current positions are saved per aircraft and layout slot in cockpit-fixed meters. Use F8 or View > Edit layout to move the throttle or collective.");
-        StickAngle = Float(config, "Stick Angle", DefaultStickAngle, MinimumStickAngle, MaximumStickAngle, "Degrees of wrist tilt for full pitch or roll. Lower angles increase motion-stick sensitivity; yaw is unchanged. Adjust the slider in View > Flight controls or Settings > Controls.");
-        Deadzone = Float(config, "Stick Deadzone", 0.06f, 0f, 0.4f, "Fraction of pitch/roll travel ignored around center. Stick twist has a separate yaw deadzone.");
+        // Leave the 0.4 keys intact for rollback. Seed the new physical travel
+        // once. Users who already fly with a shorter throw keep that fit.
+        var previousAngle = Float(config, "Stick Angle", 25f, MinimumStickAngle, MaximumStickAngle, "Legacy pitch and roll travel used by NOVR 0.4.");
+        var previousZone = Float(config, "Stick Deadzone", DefaultStickDeadzone, 0f, .4f, "Legacy pitch and roll deadzone used by NOVR 0.4.");
+        var shorter = previousAngle.Value >= MinimumStickAngle && previousAngle.Value <= DefaultStickAngle;
+        StickAngle = Float(config, "Wrist Tilt Limit", shorter ? previousAngle.Value : DefaultStickAngle, MinimumStickAngle, MaximumStickAngle,
+            "Degrees from the grip angle to full pitch or roll. The handle follows the wrist up to this stop. Adjust in View > Controls > Stick or Settings > Controls.");
+        StickTranslationAssist = config.Bind(section, "Stick Translation Assist", true,
+            "While holding the stick, move your hand forward or back for pitch and sideways for roll. At the default tilt limit, 6 cm from the grab point gives full input. Turn off for wrist tilt only. Rudder controls stay the same.");
+        Deadzone = Float(config, "Wrist Tilt Deadzone", (shorter || previousZone.Value < DefaultStickDeadzone) && FlightControlMath.IsFinite(previousZone.Value) ? previousZone.Value : DefaultStickDeadzone, 0f, .4f,
+            "Fraction of travel near center ignored by flight input. The visible stick still follows your wrist. Yaw has a separate deadzone.");
         YawDeadzone = Float(config, "Stick Yaw Deadzone", DefaultYawDeadzone, 0f, .4f, "Fraction of physical stick twist ignored around neutral; 15% is 4.5 degrees at the default 30-degree yaw range. Does not change pitch/roll or thumbstick yaw.");
         ResponseExponent = Float(config, "Stick Response", 1.5f, 1f, 3f, "Response curve; higher values make small movements less sensitive.");
+        RollCenterSensitivity = Float(config, "Roll Center Sensitivity", FlightControlMath.DefaultRollCenterSensitivity, .5f, 1f,
+            "Roll sensitivity near center after the stick response curve. Lower values soften small corrections. Set to 1 for the original response. Full roll stays available at both stops.");
         ThrottleTravel = Float(config, "Throttle Travel", 0.12f, 0.05f, 0.6f, "Total meters from minimum to maximum, including the MIL shelf: lift the collective in helicopters; slide the throttle forward in other aircraft.");
         RiggedGloves = config.Bind(section, "Rigged Gloves", true, "Show rigged gloves using the installed pilot material. Grip curls three fingers and thumb; trigger curls the index. Uses controller input, not optical finger tracking.");
         SleeveThickness = Float(config, "Pilot Sleeve Thickness", .82f, .6f, 1.2f, "Visual sleeve width relative to the native pilot. Changes thickness around the arm bones, preserving length, reach and controller positions.");
-        PilotArms = config.Bind(section, "Pilot Sleeves", true, "Render-only two-bone arm posing using installed pilot sleeve geometry. Sleeves gently extend and fade near their reach limit; tracked gloves remain visible.");
+        // A separate key keeps the 0.4 preference available for rollback and
+        // makes sleeve IK a deliberate opt-in even for an existing install.
+        PilotArms = config.Bind(section, "Show IK Sleeves", false, "Optional local pilot sleeves. The gloves remain tracked independently. Head turns keep the arms visible. Sleeves fade only at pose limits or when the headset intersects the shoulder.");
         GloveOffset = config.Bind(section, "Glove Wrist Offset", new Vector3(0, -.015f, -.055f), "Baseline free-hand wrist offset from the runtime grip pose in meters. X mirrors for the right hand. Per-hand fit corrections are added to this baseline. Visible fingertips and physical cockpit touch points stay aligned; held grips, pointers and flight inputs are unchanged.");
         GloveRotation = config.Bind(section, "Glove Wrist Rotation", new Vector3(0, 0, 90), "Baseline free-hand glove rotation relative to the controller's forward aim in degrees; Y/Z mirror for the right hand. Per-hand fit corrections are added to this baseline. Direct touch follows the glove; held grips, pointers and flight inputs are unchanged.");
         LeftGloveOffset = config.Bind(section, "Left Hand Fit Position", Vector3.zero, "Independent left free-hand correction in controller-local meters, added to the legacy wrist offset. Zero preserves the existing fit. Adjust in View > Hands & arms > Fit left hand.");
@@ -56,6 +71,18 @@ public sealed class MotionControlSettings
         TwistYaw = config.Bind(section, "Stick Twist Yaw", true, "Twist the held or latched stick left/right for native rudder and nosewheel steering. The orientation when grabbed is neutral. Disable both yaw sources to keep pedals in control.");
         YawAngle = Float(config, "Stick Yaw Angle", 30f, 5f, 60f, "Degrees of stick twist for full rudder/nosewheel input. Uses the separate yaw deadzone and the stick response curve.");
         ThumbstickYaw = config.Bind(section, "Thumbstick Yaw", true, "Also allow the horizontal stick-hand thumbstick for yaw while holding the virtual stick. Adds to twist yaw and clamps to full input. Disable both yaw sources to keep pedals in control.");
+    }
+
+    internal void ResetResponse()
+    {
+        StickAngle.Value = DefaultStickAngle;
+        StickTranslationAssist.Value = true;
+        YawAngle.Value = 30f;
+        Deadzone.Value = DefaultStickDeadzone;
+        YawDeadzone.Value = DefaultYawDeadzone;
+        ResponseExponent.Value = 1.5f;
+        RollCenterSensitivity.Value = FlightControlMath.DefaultRollCenterSensitivity;
+        ThrottleTravel.Value = .12f;
     }
 
     // The legacy pair remains the baseline, so adding independent calibration

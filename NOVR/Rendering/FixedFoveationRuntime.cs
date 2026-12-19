@@ -36,18 +36,27 @@ internal sealed partial class FixedFoveationRuntime : MonoBehaviour
         _diagnosticsBlocked = false; _diagnosticsReason = "";
         _resetThroughFrame = -1; _nextStatus = 0;
         _previousLeft = _previousRight = _previousLeftSample = _previousRightSample = 0;
+#if !NOVR_UNITY6
         _forward.Clear();
+#endif
         ResetGazeTracking();
         _gazeReadWarning = false;
-        _targetOrientation = -1;
         _alive = true;
+#if !NOVR_UNITY6
+        _targetOrientation = -1;
         RenderPipelineManager.endFrameRendering += AfterFrame;
+#endif
     }
 
     private void Update()
     {
         if (!_initialized)
         {
+#if NOVR_UNITY6
+            var requested = ModConfiguration.Instance.FixedFoveation;
+            if (!_probeRequested && requested.RequestedLevel == FixedFoveationLevel.Off && !requested.MeasureGpuCost.Value)
+                return;
+#endif
             _initialized = true;
             Initialize();
         }
@@ -73,9 +82,20 @@ internal sealed partial class FixedFoveationRuntime : MonoBehaviour
                 if (!_native.Enable(level != FixedFoveationLevel.Off))
                     throw new InvalidOperationException("Driver did not accept the requested mode.");
                 _level = level;
+                ResetGazeTracking();
                 _resetThroughFrame = Time.frameCount + 2;
                 _nextStatus = 0;
             }
+#if NOVR_UNITY6
+            if (_harmony == null && (_level != FixedFoveationLevel.Off || _diagnostics))
+                InstallOpaqueHook();
+            var config = ModConfiguration.Instance.FixedFoveation;
+            // Once the driver is ready and idle, skip report formatting until
+            // an actual mode transition requests a fresh report.
+            if (_available && !_diagnostics && _level == FixedFoveationLevel.Off && _nextStatus > 0f) return;
+            if (_level != FixedFoveationLevel.Off && config.GazeClouds.Value && config.UseEyeTracking.Value && !_cloudAttempted)
+                InstallCloudHook();
+#endif
             if (Time.unscaledTime < _nextStatus) return;
             _nextStatus = Time.unscaledTime + .5f;
             var report = JsonUtility.FromJson<NativeReport>(_native.ReadReport());
@@ -89,6 +109,7 @@ internal sealed partial class FixedFoveationRuntime : MonoBehaviour
                 _native.Enable(false);
                 _native.SetDiagnostics(false);
                 _level = FixedFoveationLevel.Off;
+                ResetGazeTracking();
                 _diagnostics = false;
                 _resetThroughFrame = Time.frameCount + 2;
                 IssueImmediate(_native.ResetEvent, IntPtr.Zero);
@@ -98,22 +119,47 @@ internal sealed partial class FixedFoveationRuntime : MonoBehaviour
             var appliedBoth = report.leftApplied > _previousLeft && report.rightApplied > _previousRight;
             _previousLeft = report.leftApplied; _previousRight = report.rightApplied;
             var renderLevel = CurrentRenderLevel;
+#if !NOVR_UNITY6
             var fallback = renderLevel != _level;
+#endif
             appliedBoth &= report.leftProfile == (int)renderLevel - 1 && report.rightProfile == (int)renderLevel - 1;
+#if NOVR_UNITY6
+            appliedBoth = ConfirmPair(report, appliedBoth);
+            var waiting = report.reason == "scope-applied" || report.reason == "capability-confirmed"
+                ? _cameraReason : report.reason;
+            Status = !_available ? "Unavailable · " + report.reason :
+                _level == FixedFoveationLevel.Off ? "Off · Full shading across both eyes" :
+                appliedBoth ? renderLevel + " · Both eyes confirmed\n" + RateStatus(report, renderLevel) :
+                _level + " selected · " + waiting;
+#else
             Status = !_available ? "Unavailable: " + report.reason :
                 _level == FixedFoveationLevel.Off ?
                     (XRSettings.enabled ? "Off. Compatible NVIDIA hardware detected." : "Inactive outside VR.") :
                 appliedBoth ? (fallback ? _level + " selected; Strong fallback active in both eyes." :
                     _level + ": shading commands applied to both eyes.") + "\n" + RateStatus(report, renderLevel) :
                 _level + " selected. " + _cameraReason;
+#endif
+#if NOVR_UNITY6
+            if (config.GazeClouds.Value && _level != FixedFoveationLevel.Off)
+                Status += "\n" + CloudStatus(report, config.UseEyeTracking.Value);
+#endif
+            var log = Status;
             if (_diagnostics)
             {
                 var fresh = report.leftSequence > _previousLeftSample && report.rightSequence > _previousRightSample;
                 var sameMode = report.leftSampleMode == (int)renderLevel && report.rightSampleMode == (int)renderLevel;
+#if NOVR_UNITY6
+                Status += fresh && sameMode && (_level == FixedFoveationLevel.Off || appliedBoth) &&
+                    SamplesMatchRates(report, renderLevel) && report.leftGpuMs >= 0 && report.rightGpuMs >= 0
+                    ? $"\nWorld GPU  L {report.leftGpuMs:F2} ms   R {report.rightGpuMs:F2} ms" +
+                      $"\nPixel shader calls  L {report.leftPixelInvocations / 1000000.0:F2} M   R {report.rightPixelInvocations / 1000000.0:F2} M"
+                    : "\nWaiting for matching GPU samples…";
+#else
                 var label = fallback ? "World opaque GPU (Strong fallback)" : "World opaque GPU";
                 Status += fresh && sameMode && SamplesMatchRates(report, renderLevel) && report.leftGpuMs >= 0 && report.rightGpuMs >= 0
                     ? $"\n{label}: {report.leftGpuMs:F2} / {report.rightGpuMs:F2} ms · Pixel shader calls: {report.leftPixelInvocations / 1000000.0:F2} / {report.rightPixelInvocations / 1000000.0:F2} M"
                     : "\nGPU measurement: waiting for matching eye samples.";
+#endif
                 Status += FrameLine();
                 _previousLeftSample = report.leftSequence; _previousRightSample = report.rightSequence;
             }
@@ -123,10 +169,11 @@ internal sealed partial class FixedFoveationRuntime : MonoBehaviour
                 if (_diagnosticsBlocked && ModConfiguration.Instance.FixedFoveation.MeasureGpuCost.Value)
                     Status += "\nGPU measurement unavailable: " + _diagnosticsReason + "\nRestart the game to retry measurements.";
             }
-            if (_lastLog != Status)
+            // Never stream continuously changing GPU timings into the player log.
+            if (_lastLog != log)
             {
-                _lastLog = Status;
-                Debug.Log("[NOVR] Foveated rendering: " + Status.Replace('\n', ' '));
+                _lastLog = log;
+                Debug.Log("[NOVR] Foveated rendering: " + log.Replace('\n', ' '));
             }
         }
         catch (Exception error) { Fail(error); }
@@ -180,11 +227,13 @@ internal sealed partial class FixedFoveationRuntime : MonoBehaviour
                     throw new InvalidOperationException("Could not identify Unity's D3D11 device.");
             }
             finally { Destroy(bootstrap); }
+#if !NOVR_UNITY6
             PreparePasses();
             _harmony = new Harmony("silentheron.novr.fixed-foveation");
             var hook = AccessTools.Method(typeof(ScriptableRenderer), "AddRenderPasses") ??
                 throw new MissingMethodException("Unsupported URP render-pass entry point.");
             _harmony.Patch(hook, postfix: new HarmonyMethod(typeof(FixedFoveationRuntime), nameof(AddPasses)));
+#endif
             IssueImmediate(_native.ProbeEvent, IntPtr.Zero);
             SyncBaselineCounters();
             Status = "Checking NVIDIA variable-rate shading support…";
@@ -197,6 +246,10 @@ internal sealed partial class FixedFoveationRuntime : MonoBehaviour
         if (_native == null) return;
         var baseline = JsonUtility.FromJson<NativeReport>(_native.ReadReport());
         if (baseline == null) return;
+#if NOVR_UNITY6
+        _previousPairs = baseline.stereoFrames;
+        _previousCloudPairs = baseline.cloudStereoFrames;
+#endif
         _previousLeft = baseline.leftApplied;
         _previousRight = baseline.rightApplied;
         _previousLeftSample = baseline.leftSequence;
@@ -254,9 +307,18 @@ internal sealed partial class FixedFoveationRuntime : MonoBehaviour
     private void OnDisable()
     {
         _alive = false;
+#if !NOVR_UNITY6
         RenderPipelineManager.endFrameRendering -= AfterFrame;
+#endif
         _harmony?.UnpatchSelf(); _harmony = null;
+#if NOVR_UNITY6
+        _cloudAttempted = _cloudInstalled = false;
+        _cloudCamera = null;
+        _cloudFrame = -1;
+#endif
+#if !NOVR_UNITY6
         _forward.Clear();
+#endif
         ResetGazeTracking();
         if (_native != null)
         {
@@ -268,7 +330,9 @@ internal sealed partial class FixedFoveationRuntime : MonoBehaviour
                 // of an unsubmitted ScriptableRenderContext BeginEvent: native
                 // Shutdown retires queued/active scopes and ignores delayed
                 // events from the shut-down session without latching fatal.
+#if !NOVR_UNITY6
                 _pending = IntPtr.Zero;
+#endif
                 IssueImmediate(_native.ShutdownEvent, IntPtr.Zero);
             }
             catch (Exception error) { Debug.LogWarning("[NOVR] Foveation cleanup: " + error.Message); }
@@ -283,6 +347,13 @@ internal sealed partial class FixedFoveationRuntime : MonoBehaviour
     {
         public bool supported = false, failed = false;
         public string reason = "Waiting for render-thread probe.";
+#if NOVR_UNITY6
+        public ulong stereoFrames = 0;
+        public int lastStereoFrame = -1;
+        public ulong cloudStereoFrames = 0;
+        public int lastCloudStereoFrame = -1;
+        public string cloudReason = "";
+#endif
         public ulong leftApplied = 0, rightApplied = 0;
         public ulong leftSequence = 0, rightSequence = 0, leftPixelInvocations = 0, rightPixelInvocations = 0;
         public int leftSampleMode = -1, rightSampleMode = -1;

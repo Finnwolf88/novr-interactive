@@ -41,7 +41,7 @@ public class NativeMainMenuShell : MonoBehaviour
         _actions = actions;
         _rectTransform = rectTransform;
         _openVrUiSettings = openVrUiSettings;
-        _font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         BuildLayout();
     }
 

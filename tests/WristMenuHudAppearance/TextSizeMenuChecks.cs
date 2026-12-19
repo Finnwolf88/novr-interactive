@@ -13,10 +13,10 @@ internal static class TextSizeMenuChecks
         foreach (var id in HudWidgetProfiles.Ids)
         {
             menu.Appearance();
-            menu.Click("WIDGET APPEARANCE", id);
+            menu.Click("Cockpit panels", HudWidgetProfiles.Label(id));
             menu.Refresh();
             var slider = menu.Scalar("Text size");
-            var supported = id is "feed" or "objectives";
+            var supported = id == "feed";
             check(slider.gameObject.activeSelf == supported && slider.interactable == supported,
                 "Only text-only widget pages show and accept text-size adjustment: " + id);
             var writes = manager.AppearanceSaves;
@@ -38,7 +38,7 @@ internal static class TextSizeMenuChecks
                 "Text size is accessible without entering layout editing");
             var track = (RectTransform)slider.transform;
             var backplate = (RectTransform)menu.Backplate.transform;
-            var layout = (RectTransform)menu.Buttons[("HUD WIDGET", "Layout controls")].label.transform.parent;
+            var layout = (RectTransform)menu.Buttons[("Cockpit panels", "Edit layout")].label.transform.parent;
             check(track.anchoredPosition.y + track.sizeDelta.y * .5f < backplate.anchoredPosition.y - backplate.sizeDelta.y * .5f &&
                 layout.anchoredPosition.y < track.anchoredPosition.y - track.sizeDelta.y * .5f,
                 "Extra slider has its own row above the layout actions");
@@ -49,12 +49,12 @@ internal static class TextSizeMenuChecks
         }
 
         menu.Appearance();
-        menu.Click("WIDGET APPEARANCE", "feed");
+        menu.Click("Cockpit panels", "Kill feed");
         menu.Refresh();
         manager.Begin();
         menu.Refresh();
         menu.Scalar("Text size").value = 1.5f;
-        check(manager.GetPose("feed").TextScale == 1.5f && manager.GetPose("objectives").TextScale == 1.25f,
+        check(manager.GetPose("feed").TextScale == 1.5f && manager.GetPose("map").TextScale == 1 && manager.GetPose("weapons").TextScale == 1,
             "Text-size preview changes only its selected text panel");
         manager.Finish(false);
         menu.Refresh();

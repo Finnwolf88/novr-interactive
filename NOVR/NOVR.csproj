@@ -14,7 +14,14 @@
         <GameDeployPath>$(NuclearOptionPluginDeployPath)</GameDeployPath>
         <RequiresNuclearOptionGameReferences>true</RequiresNuclearOptionGameReferences>
         <RootNamespace>NOVR</RootNamespace>
+        <DefineConstants>$(DefineConstants);NOVR_UNITY6</DefineConstants>
     </PropertyGroup>
+    <!-- Nuclear Option 0.35 uses Unity 6 Render Graph. The previous hooks
+         depend on the 2022 URP Execute and shadow-map implementation. -->
+    <ItemGroup>
+        <Compile Remove="Rendering/SharedEyeShadows.cs;GameplayPatches/DistantCloudBanks.cs;VrUi/ViewMenu/WristMenuFoveationPage.cs" />
+        <Compile Remove="Rendering/FixedFoveationPasses.cs;Rendering/FixedFoveationFoliage.cs" />
+    </ItemGroup>
     <PropertyGroup Label="FixedFoveationNative">
         <IncludeFixedFoveationNative Condition="'$(IncludeFixedFoveationNative)' == ''">false</IncludeFixedFoveationNative>
         <FixedFoveationNativeSourceDir Condition="'$(FixedFoveationNativeSourceDir)' == ''">$(MSBuildProjectDirectory)/../native/foveation</FixedFoveationNativeSourceDir>

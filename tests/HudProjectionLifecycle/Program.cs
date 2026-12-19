@@ -138,7 +138,7 @@ Check(NavigationHudProjection.Projected.Count == 0, "No aircraft leaves native o
 var aircraft = Component<Aircraft>("Aircraft");
 combat.aircraft = aircraft;
 aircraft.rb = Component<Rigidbody>("Flight rigidbody");
-aircraft.rb.velocity = new(0, 0, 100);
+aircraft.rb.linearVelocity = new(0, 0, 100);
 var pilot = Component<Pilot>("Pilot");
 aircraft.pilots = new[] { pilot };
 overlay.airbaseMarker = Component<Image>("Marker");

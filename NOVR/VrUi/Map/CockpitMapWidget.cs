@@ -23,7 +23,6 @@ internal sealed class CockpitMapWidget : MonoBehaviour
         private readonly Vector3 _position, _scale;
         private readonly Quaternion _rotation;
         private readonly Image _terrain;
-        private Sprite? _lastTerrainSprite;
         private readonly Material _material;
         private Color _nativeColor, _appliedColor;
         private bool _applied;
@@ -54,7 +53,6 @@ internal sealed class CockpitMapWidget : MonoBehaviour
             _rotation = Root.localRotation;
             _terrain = terrain;
             _detail = new TerrainDetail(terrain, slot);
-            _lastTerrainSprite = terrain.sprite;
             _material = terrain.material;
             _nativeColor = terrain.color;
             _nativeHeight = Root.rect.height;
@@ -119,15 +117,6 @@ internal sealed class CockpitMapWidget : MonoBehaviour
                 _forwardReference.enabled = false;
             if (_terrain == null)
                 return;
-            // A new terrain can arrive without replacing this map or aircraft.
-            // Return to ownship instead of carrying a selected point from the
-            // previous terrain. Keep the live sprite and lease during loading.
-            var sprite = _terrain.sprite;
-            if (sprite != _lastTerrainSprite)
-            {
-                _lastTerrainSprite = sprite;
-                Navigation?.Deactivate();
-            }
             // Native theme/map loading may update the color while borrowed.
             // Remember that new value, rather than multiplying our last result.
             if (!_applied || _terrain.color != _appliedColor)
@@ -217,10 +206,6 @@ internal sealed class CockpitMapWidget : MonoBehaviour
     private bool _failed;
 
     private void Awake() => _instance = this;
-    internal static CockpitMapNavigation? Navigation => _instance?._lease?.Valid == true ? _instance._lease.Navigation : null;
-    internal static RectTransform? Viewport => _instance?._lease?.Valid == true ? _instance._lease.Slot : null;
-    internal static bool Available => _instance?._lease?.HasContent == true &&
-        CockpitHudWidgets.IsVisible("map") && !CockpitHudWidgets.Editing && Navigation?.Valid == true;
     internal static void ReleaseAll()
     {
         if (_instance != null)
@@ -282,8 +267,6 @@ internal sealed class CockpitMapWidget : MonoBehaviour
             _lease.RefreshLayers();
         }
         _lease.Update();
-        if (!Available)
-            _lease.Navigation?.Deactivate();
         _lease.Navigation?.Tick();
         CockpitHudWidgets.SetHasContent("map", _lease.HasContent);
     }

@@ -5,10 +5,8 @@ using System.Text.RegularExpressions;
 
 namespace NOVR.VrUi.Controllers;
 
-// Finds the controller models that SteamVR itself installs. NOVR ships none:
-// they are Valve's and Meta's, and every player who streams through SteamVR
-// already has the right ones on disk. Nothing is found when SteamVR is not
-// installed, and the menus then simply show no controller, as before.
+// Use the player's installed SteamVR models when available. The launcher may
+// isolate the game and its XDG config from the client's Steam library.
 internal static class SteamVrRenderModels
 {
     internal static string? ModelName(ControllerModelFamily family, bool left)
@@ -51,10 +49,12 @@ internal static class SteamVrRenderModels
         return result;
     }
 
-    // Under Proton the Steam client's folder arrives as a Linux path; the game
-    // sees the Linux filesystem as drive Z.
+    // Only the Windows player under Proton sees Linux paths on drive Z.
     internal static string? FromLinuxPath(string? path) =>
-        string.IsNullOrEmpty(path) ? null : path![0] == '/' ? "Z:" + path.Replace('/', '\\') : path;
+        FromLinuxPath(path, Path.DirectorySeparatorChar == '\\');
+
+    internal static string? FromLinuxPath(string? path, bool windows) =>
+        string.IsNullOrEmpty(path) ? null : windows && path![0] == '/' ? "Z:" + path.Replace('/', '\\') : path;
 
     // Where a model named `name` may live under one SteamVR install: the
     // shared folder, or the folder of the driver that owns that controller.
@@ -100,7 +100,7 @@ internal static class SteamVrRenderModels
 
     private static IEnumerable<string> SteamVrRoots(string gameDataPath)
     {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(Path.DirectorySeparatorChar == '/' ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
         foreach (var root in RawRoots(gameDataPath))
             if (!string.IsNullOrEmpty(root) && seen.Add(root))
                 yield return root;
@@ -108,18 +108,37 @@ internal static class SteamVrRenderModels
 
     private static IEnumerable<string> RawRoots(string gameDataPath)
     {
+        // steamxr_linux64.json lives directly inside the active SteamVR root.
+        var manifest = FromLinuxPath(Environment.GetEnvironmentVariable("XR_RUNTIME_JSON"));
+        if (manifest != null && Parent(manifest) is string active)
+            yield return active;
         // SteamVR usually sits beside the game, in the same Steam library.
         var common = Parent(Parent(gameDataPath));
         if (common != null)
             yield return Path.Combine(common, "SteamVR");
-        var vrpath = ReadText(() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "openvr", "openvrpaths.vrpath"));
-        if (vrpath != null)
+        var home = Path.DirectorySeparatorChar == '/' ? Environment.GetEnvironmentVariable("HOME") : null;
+        foreach (var file in new[]
+        {
+            FromLinuxPath(Environment.GetEnvironmentVariable("VR_PATHREG_OVERRIDE")),
+            home == null ? null : Path.Combine(home, ".config", "openvr", "openvrpaths.vrpath"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "openvr", "openvrpaths.vrpath")
+        })
+        {
+            if (file == null || ReadText(() => file) is not string vrpath) continue;
             foreach (var runtime in OpenVrRuntimes(vrpath))
-                yield return runtime;
+                yield return FromLinuxPath(runtime) ?? runtime;
+        }
         // The Steam client's own folder lists every library. It is two levels
         // above the game's library when the game is in the main one, and under
         // Proton it is also in the environment.
-        foreach (var steam in new[] { Parent(Parent(common)), FromLinuxPath(Environment.GetEnvironmentVariable("STEAM_COMPAT_CLIENT_INSTALL_PATH")) })
+        var data = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+        foreach (var steam in new[]
+        {
+            Parent(Parent(common)), FromLinuxPath(Environment.GetEnvironmentVariable("STEAM_COMPAT_CLIENT_INSTALL_PATH")),
+            home == null ? null : Path.Combine(string.IsNullOrEmpty(data) ? Path.Combine(home, ".local", "share") : data!, "Steam"),
+            home == null ? null : Path.Combine(home, ".steam", "steam"),
+            home == null ? null : Path.Combine(home, ".steam", "root")
+        })
         {
             if (string.IsNullOrEmpty(steam))
                 continue;

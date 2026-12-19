@@ -37,6 +37,8 @@ public struct Quaternion
     private Quaternion(N.Quaternion value) => _value = value;
     public static Quaternion identity => new(N.Quaternion.Identity);
     public static Quaternion operator *(Quaternion left, Quaternion right) => new(left._value * right._value);
+    public static float Angle(Quaternion left, Quaternion right) =>
+        2 * MathF.Acos(MathF.Min(1, MathF.Abs(N.Quaternion.Dot(left._value, right._value)))) * 180 / MathF.PI;
     public static Quaternion Slerp(Quaternion left, Quaternion right, float t) => new(N.Quaternion.Slerp(left._value, right._value, t));
     public static Quaternion Inverse(Quaternion value) => new(N.Quaternion.Inverse(value._value));
     public static Vector3 operator *(Quaternion rotation, Vector3 point) => Vector3.From(N.Vector3.Transform(point.Numerics, rotation._value));

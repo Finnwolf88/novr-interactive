@@ -7,16 +7,21 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../NOVR/FlightControls/StickPose.cs" Link="StickPose.cs" />
+    <Compile Include="../../NOVR/Hands/HandArticulation.cs" Link="HandArticulation.cs" />
     <Compile Include="../../NOVR/Hands/RiggedGlove.cs" Link="RiggedGlove.cs" />
     <Compile Include="../../NOVR/Hands/GloveBones.cs" Link="GloveBones.cs" />
+    <Compile Include="../../NOVR/Hands/GripSocket.cs" Link="GripSocket.cs" />
     <Compile Include="../../NOVR/Hands/FreeHandPose.cs" Link="FreeHandPose.cs" />
     <Compile Include="../../NOVR/Input/ControllerHardwareProfile.cs" Link="ControllerHardwareProfile.cs" />
     <Compile Include="../../NOVR/Hands/Fs20HandPoses.cs" Link="Fs20HandPoses.cs" />
     <Compile Include="../../NOVR/Hands/CollectiveHandPoses.cs" Link="CollectiveHandPoses.cs" />
     <Compile Include="../../NOVR/FlightControls/NativeControlSelection.cs" Link="NativeControlSelection.cs" />
     <Compile Include="../../NOVR/FlightControls/FlightControlMath.cs" Link="FlightControlMath.cs" />
+    <Compile Include="../../NOVR/FlightControls/FlightGrip.cs" Link="FlightGrip.cs" />
     <Compile Include="../../NOVR/Hands/ArmPoseMath.cs" Link="ArmPoseMath.cs" />
     <Compile Include="../../NOVR/Hands/ArmReachMath.cs" Link="ArmReachMath.cs" />
+    <Compile Include="../../NOVR/Hands/SleeveComfort.cs" Link="SleeveComfort.cs" />
     <Compile Include="../../NOVR/Hands/PilotSleeves.cs" Link="PilotSleeves.cs" />
     <Compile Include="../../NOVR/Hands/PilotSleeveGeometry.cs" Link="PilotSleeveGeometry.cs" />
     <Compile Include="../../NOVR/Hands/SleeveBoundsMath.cs" Link="SleeveBoundsMath.cs" />

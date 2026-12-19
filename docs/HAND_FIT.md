@@ -27,22 +27,15 @@ angle corrections to ±180°; malformed corrections fall back to zero.
 
 ## Sleeves
 
-Normal arm reach retains the original opaque sleeve material. Near full reach,
-the render-only sleeve can extend by up to 10%, capped at 6 cm, while smoothly
-fading out. The cuff remains with the glove throughout that visible transition.
-The glove always follows tracking, even after the sleeve is out of reach.
-An extreme fold into the shoulder also fades through the small invalid reach
-range. This affects local sleeve copies only; the native pilot and cockpit are
-unchanged. Unsupported material shaders retain their original appearance.
+Gloves work independently of the experimental IK sleeves. **Show sleeves** is off by default, including for older profiles with **Pilot Sleeves** enabled. Enabling it creates private sleeve meshes for an eligible pilot. The game’s original pilot remains untouched.
+
+The solver limits arm swivel near singular directions. Upper-arm cloth turns at most 12° and forearm cloth at most 64°. The private cuff bone eases back as the wrist approaches inversion. The rendered glove keeps its position and orientation. The back of the sleeve follows the seat. Neither head direction nor gaze at a control affects arm visibility.
+
+The solver extends the copied arm bones along their length, preserving sleeve width and the glove attachment. The FS-20 pilot has a 45.5 cm bind pose. Its sleeves remain opaque out to about 69 cm from shoulder to wrist, then fade over 4 cm. The sleeve may also fade when the headset comes within 15 cm of the shoulder panel or the elbow folds nearly flat. Tracking loss hides the sleeve immediately. Shaders without alpha blending can make the cutoff abrupt.
 
 ## Animation and materials
 
-The arm solver stabilizes the elbow bend through wrist turns and shares sleeve
-roll across the upper arm and forearm to reduce twisting at the elbow.
-Collective cuffs face upward toward the shoulder.
-Grip entry takes 120 ms; release and touch-gesture changes take 90 ms. Once
-attached, hands stay fixed to the control. These visual transitions do not delay
-flight input or move the tracked contact points.
+Grip drives the middle, ring and little fingers with separate response times and relaxed curves. The index tracks the trigger. Thumb contacts and presses drive separate poses. Contact points still come from the calibrated controller. Grip entry takes 120 ms and release takes 90 ms. The wrist leads on a grab and fingers lead on release.
 
 The FS-20 trigger finger flexes slightly under pressure. Smoothed glove shading
 removes seams at matching UV boundaries without changing the mesh shape.
@@ -59,10 +52,7 @@ From the repository root:
 python tools/verify.py portable --suite hand-comfort --suite hand-pose --suite arm-pose
 ```
 
-The focused checks cover fitted poses, arm geometry, correction bounds, invalid data, ordinary reach,
-continuous fade through the former reach cutoff, bounded extension, and 2,001
-samples across the transition. They do not prove headset comfort or shader
-appearance; those require the in-game integration checks.
+The focused checks cover seated reaches, wrist placement, head turns, both shoulder seams, tracking recovery, correction bounds and invalid input. They include the FS-20 stick and throttle through a backward lean as well as helicopter collective poses. Headset comfort and shader appearance still need in-game checks.
 
 The installed 0.4.7.4 integration checks confirm independent fitting, fingertip
 alignment, fixed held grips, and actual partial transparency with the native

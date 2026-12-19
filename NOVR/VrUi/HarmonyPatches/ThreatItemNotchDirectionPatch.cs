@@ -1,6 +1,5 @@
 using HarmonyLib;
 using NOVR.VrUi.SpecialBehavior;
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -21,7 +20,6 @@ internal static class ThreatItemNotchDirectionPatch
         AccessTools.FieldRefAccess<global::ThreatItem, Text>("notchIndicatorLabel");
     private static readonly AccessTools.FieldRef<global::ThreatItem, Transform> PlayerAircraftIconTransform =
         AccessTools.FieldRefAccess<global::ThreatItem, Transform>("playerAircraftIconTransform");
-    private static readonly HashSet<GameObject> CompactHiddenIndicators = new();
 
     [HarmonyPatch(typeof(global::CombatHUD), nameof(global::CombatHUD.ShowNotchIndicator))]
     private static class PrepareNotchIndicator
@@ -78,15 +76,7 @@ internal static class ThreatItemNotchDirectionPatch
             var notchIndicator = NotchIndicator(__instance);
             if (notchIndicator == null)
                 return false;
-            var compact = SpecialBehavior.CockpitAlerts.Active && !ModConfiguration.Instance.CockpitAlerts.WorldNotch.Value;
-            if (compact)
-            {
-                CompactHiddenIndicators.Add(notchIndicator);
-                notchIndicator.SetActive(false);
-            }
-            else if (CompactHiddenIndicators.Remove(notchIndicator))
-                notchIndicator.SetActive(true);
-            if (compact || !TryGetNotchDirection(__instance, out var notchDirection))
+            if (!TryGetNotchDirection(__instance, out var notchDirection))
                 return false;
 
             var missile = ThreatMissile(__instance);
@@ -179,27 +169,5 @@ internal static class ThreatItemNotchDirectionPatch
 
         notchDirection.Normalize();
         return true;
-    }
-
-    internal static void RestoreCompactIndicators()
-    {
-        foreach (var indicator in CompactHiddenIndicators)
-            if (indicator != null)
-                indicator.SetActive(true);
-        CompactHiddenIndicators.Clear();
-    }
-
-    [HarmonyPatch(typeof(global::ThreatItem), "OnDestroy")]
-    private static class ForgetDestroyedThreat
-    {
-        [HarmonyPrefix]
-        private static void Prefix(global::ThreatItem __instance)
-        {
-            var indicator = NotchIndicator(__instance);
-            // Use CLR reference identity: destroyed Unity GameObjects compare == null
-            // via UnityEngine.Object.op_Equality but still reside in the HashSet.
-            if (!ReferenceEquals(indicator, null))
-                CompactHiddenIndicators.Remove(indicator);
-        }
     }
 }

@@ -1,11 +1,29 @@
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.XR;
 
 namespace NOVR.MotionControls;
 
 internal static class PilotMotionInputPatch
 {
     private static float _preDownstreamThrottle;
+
+    // The HUD position is also the game's mouse flight input, including ground
+    // steering. Keep it neutral between grips without consuming mouse UI events.
+    private static bool SuppressMouseStick =>
+        XRSettings.enabled && ModConfiguration.Current?.MotionControls.Enabled.Value == true;
+
+    [HarmonyPatch(typeof(FlightHud), nameof(FlightHud.SetVirtualJoystick))]
+    private static class MouseStick
+    {
+        [HarmonyPrefix]
+        private static void Prefix(ref Vector3 __0)
+        {
+            // Let the game update both HUDs before it reads the position back.
+            if (SuppressMouseStick)
+                __0 = Vector3.zero;
+        }
+    }
 
     [HarmonyPatch(typeof(Rewired.Player), "GetAxisRaw", new[] { typeof(string) })]
     private static class AuxiliaryThumbstick
@@ -26,6 +44,19 @@ internal static class PilotMotionInputPatch
     [HarmonyPatch(typeof(PilotPlayerState), "PlayerAxisControls")]
     private static class Axes
     {
+        [HarmonyPrefix]
+        private static void Prefix()
+        {
+            // Free Look bypasses SetVirtualJoystick but still reads its last
+            // deflection. Clear any offset left by a switch to motion controls.
+            if (!SuppressMouseStick)
+                return;
+            var hud = SceneSingleton<FlightHud>.i;
+            if (hud != null && hud.virtualJoystickPos != null &&
+                hud.virtualJoystickPos.transform.localPosition != Vector3.zero)
+                hud.SetVirtualJoystick(Vector3.zero);
+        }
+
         [HarmonyPostfix]
         [HarmonyPriority(Priority.High)]
         private static void Postfix(Pilot ___pilot, ControlInputs ___controlInputs, float ___pilotStrength)
@@ -60,6 +91,23 @@ internal static class PilotMotionInputPatch
     [HarmonyPatch(typeof(PilotPlayerState), "PlayerThrottleAxis1Controls")]
     private static class Throttle
     {
+        // Landed spawns in 0.35 wait for OnFirstThrottleUse. Feed the native
+        // accumulator before the game checks it, leaving its one-shot event,
+        // HUD boot sequence and ignition logic under game ownership.
+        [HarmonyPrefix]
+        private static void Prefix(Pilot ___pilot, bool ___collective, float ___pilotStrength,
+            bool ___hasUsedThrottle, ref float ___simulatedThrottle)
+        {
+            if (___hasUsedThrottle || ___pilotStrength < .2f)
+                return;
+            var motion = MotionFlightController.Instance;
+            if (motion == null || !motion.SampleFor(___pilot) || !motion.ThrottleHeld ||
+                !FlightControlMath.IsFinite(motion.Throttle) || motion.Throttle <= 0f)
+                return;
+            ___simulatedThrottle = FlightControlMath.ToSimulatedThrottle(motion.Throttle,
+                PlayerSettings.throttleUseNegative, ___collective && PlayerSettings.invertCollective);
+        }
+
         [HarmonyPostfix]
         [HarmonyPriority(Priority.High)]
         private static void Postfix(Pilot ___pilot, ControlInputs ___controlInputs, bool ___collective,
@@ -77,7 +125,7 @@ internal static class PilotMotionInputPatch
                 motion.ResetGrips();
                 return;
             }
-            if (!motion.ThrottleHeld)
+            if (!motion.ThrottleHeld || !FlightControlMath.IsFinite(motion.Throttle))
                 return;
             ___controlInputs.throttle = motion.Throttle;
             _preDownstreamThrottle = motion.Throttle;

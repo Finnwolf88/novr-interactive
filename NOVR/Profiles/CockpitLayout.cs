@@ -28,6 +28,8 @@ internal sealed class CockpitLayout : MonoBehaviour
     private bool _active, _leftHanded, _unified;
     internal static bool Unified => Active && Instance!._unified;
     private Aircraft? _aircraft;
+    private string _identity = "";
+    private int _slot;
     private Vector3 _stick, _throttle, _calibration, _anchor, _seatOffset;
     private Quaternion _recenterRotation;
     private readonly HandDrag[] _hands = { new(), new() };
@@ -74,6 +76,9 @@ internal sealed class CockpitLayout : MonoBehaviour
             FinishCore(save);
     }
     private bool SameContext => GameManager.GetLocalAircraft(out var aircraft) && aircraft == _aircraft &&
+        aircraft.definition != null && _identity.Length != 0 &&
+        _identity == AircraftLayoutIdentity.Resolve(aircraft.definition.jsonKey, aircraft.definition.name) &&
+        _slot == CockpitProfiles.ActiveSlot && CameraStateManager.cameraMode == CameraMode.cockpit &&
         _leftHanded == ModConfiguration.Instance.MotionControls.LeftHanded.Value;
 
     private void BeginCore(bool unified, bool closeMenu)
@@ -84,6 +89,8 @@ internal sealed class CockpitLayout : MonoBehaviour
         _stick = CockpitProfiles.StickPosition;
         _throttle = CockpitProfiles.ThrottlePosition;
         _aircraft = aircraft;
+        _identity = CockpitProfiles.Instance?.AircraftIdentity ?? "";
+        _slot = CockpitProfiles.ActiveSlot;
         _leftHanded = ModConfiguration.Instance.MotionControls.LeftHanded.Value;
         _calibration = NOVRHeadsetData.TranslationCalibrationOffset;
         _anchor = NOVRHeadsetData.TranslationAnchor;

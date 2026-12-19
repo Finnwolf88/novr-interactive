@@ -9,9 +9,9 @@ internal static class HudWidgetTextSizeChecks
 {
     internal static void Run(string directory, Action<bool, string> check)
     {
-        foreach (var id in HudWidgetProfiles.Ids.Append("unknown"))
-            check(HudWidgetProfiles.SupportsTextSize(id) == (id == "feed" || id == "objectives"),
-                "Text size is available only for Notifications and Instructions: " + id);
+        foreach (var id in HudWidgetProfiles.Ids.Append("objectives").Append("unknown"))
+            check(HudWidgetProfiles.SupportsTextSize(id) == (id == "feed"),
+                "Text size is available only for the kill feed: " + id);
         foreach (var pose in HudWidgetProfiles.FactoryDefaults.Values)
             check(pose.TextScale == 1, "Factory text size starts at the existing presentation baseline");
         RoundTrip(directory, check);
@@ -32,32 +32,26 @@ internal static class HudWidgetTextSizeChecks
                 for (var slot = 1; slot <= 3; slot++)
                 {
                     var layout = profiles.Load(aircraft, slot);
-                    foreach (var id in new[] { "feed", "objectives" })
+                    var pose = layout["feed"];
+                    pose.Position = new Vector3(.23f, -.31f, .84f);
+                    pose.Euler = new Vector3(15, -28, 0);
+                    pose.Opacity = .61f;
+                    pose.Background = .27f;
+                    pose.Visible = slot != 3;
+                    pose.TextScale = .68f + slot * .1f;
+                    if (slot != 1)
                     {
-                        var pose = layout[id];
-                        pose.Position = new Vector3(.23f, -.31f, .84f);
-                        pose.Euler = new Vector3(15, -28, 0);
-                        pose.Opacity = .61f;
-                        pose.Background = .27f;
-                        pose.Visible = slot != 3;
-                        pose.TextScale = id == "feed" ? .68f + slot * .1f : 1.1f + slot * .1f;
-                        if (slot != 1)
-                        {
-                            pose.Anchor = slot == 2 ? HudWidgetAnchor.LeftWrist : HudWidgetAnchor.RightWrist;
-                            pose.WristPosition = new Vector3(.03f, .02f, .05f);
-                            pose.WristEuler = new Vector3(35, 20, -15);
-                            pose.WristScale = .53f;
-                        }
-                        layout[id] = pose;
+                        pose.Anchor = slot == 2 ? HudWidgetAnchor.LeftWrist : HudWidgetAnchor.RightWrist;
+                        pose.WristPosition = new Vector3(.03f, .02f, .05f);
+                        pose.WristEuler = new Vector3(35, 20, -15);
+                        pose.WristScale = .53f;
                     }
+                    layout["feed"] = pose;
                     profiles.Save(aircraft, layout, slot);
                     expected[(aircraft, slot)] = layout;
-                    foreach (var id in new[] { "feed", "objectives" })
-                    {
-                        var encoded = Entry(config, aircraft, slot, id).Value;
-                        check(encoded.Split('|').Length == 20, "Custom text size appends to the complete cockpit/wrist pose");
-                        check(!encoded.Contains(','), "Text scale serializes with invariant decimals");
-                    }
+                    var encoded = Entry(config, aircraft, slot, "feed").Value;
+                    check(encoded.Split('|').Length == 20, "Custom text size appends to the complete cockpit/wrist pose");
+                    check(!encoded.Contains(','), "Text scale serializes with invariant decimals");
                 }
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
             profiles = new HudWidgetProfiles(Open(path));
@@ -102,23 +96,23 @@ internal static class HudWidgetTextSizeChecks
         const string cockpit = "0.23|-0.31|0.84|15|-28|0|1.2|0.61|0.27|0";
         const string wrist = cockpit + "|1|2|0.03|0.02|0.05|35|20|-15|0.53";
         foreach (var encoded in new[] { cockpit, cockpit + "|1", wrist })
-            foreach (var id in new[] { "feed", "objectives" })
-            {
-                Entry(config, aircraft, 1, id).Value = encoded;
-                config.Save();
-                var reloadConfig = Open(path);
-                var profiles = new HudWidgetProfiles(reloadConfig);
-                var pose = profiles.Load(aircraft)[id];
-                check(pose.TextScale == 1 && pose.Position.Equals(new Vector3(.23f, -.31f, .84f)) &&
-                    pose.Euler.Equals(new Vector3(15, -28, 0)) && pose.Scale == 1.2f && pose.Opacity == .61f &&
-                    pose.Background == .27f && !pose.Visible, "Old 10/11/19-field saves retain every cockpit field with default text size");
-                check(pose.Anchor == (encoded == wrist ? HudWidgetAnchor.RightWrist : HudWidgetAnchor.Cockpit),
-                    "Old wrist attachment remains selected when adding text-size support");
-                check(Entry(reloadConfig, aircraft, 1, id).Value == encoded, "Reading a legacy profile never rewrites its placement");
-                profiles.Save(aircraft, new() { [id] = pose });
-                check(Entry(reloadConfig, aircraft, 1, id).Value == (encoded == wrist ? wrist : cockpit),
-                    "Default text scale keeps existing compact cockpit/wrist encoding");
-            }
+        {
+            const string id = "feed";
+            Entry(config, aircraft, 1, id).Value = encoded;
+            config.Save();
+            var reloadConfig = Open(path);
+            var profiles = new HudWidgetProfiles(reloadConfig);
+            var pose = profiles.Load(aircraft)[id];
+            check(pose.TextScale == 1 && pose.Position.Equals(new Vector3(.23f, -.31f, .84f)) &&
+                pose.Euler.Equals(new Vector3(15, -28, 0)) && pose.Scale == 1.2f && pose.Opacity == .61f &&
+                pose.Background == .27f && !pose.Visible, "Old 10/11/19-field saves retain every cockpit field with default text size");
+            check(pose.Anchor == (encoded == wrist ? HudWidgetAnchor.RightWrist : HudWidgetAnchor.Cockpit),
+                "Old wrist attachment remains selected when adding text-size support");
+            check(Entry(reloadConfig, aircraft, 1, id).Value == encoded, "Reading a legacy profile never rewrites its placement");
+            profiles.Save(aircraft, new() { [id] = pose });
+            check(Entry(reloadConfig, aircraft, 1, id).Value == (encoded == wrist ? wrist : cockpit),
+                "Default text scale keeps existing compact cockpit/wrist encoding");
+        }
         foreach (var (token, expected) in new[]
         {
             ("NaN", 1f), ("Infinity", 1f), ("-Infinity", 1f), ("invalid", 1f),

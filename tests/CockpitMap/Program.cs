@@ -9,6 +9,30 @@ void Check(bool value, string message) { if (!value) throw new Exception(message
 void Near(float a, float b, string message) => Check(Math.Abs(a - b) < .001f, message);
 using (var f = new Fixture())
 {
+    // A passive map adds neither overlays nor hit targets. Exercise the live
+    // map while moving and resizing its parent, including a wrist-sized slot.
+    var native = new List<Transform>();
+    f.Map.transform.GetComponentsInChildren(true, native);
+    var initialZoom = f.Map.GetZoomLevel();
+    foreach (var size in new[] { new Vector2(300, 300), new Vector2(480, 220), new Vector2(190, 390) })
+    foreach (var scale in new[] { .00025f, .0007f, .0014f })
+    {
+        f.Slot.sizeDelta = size;
+        f.Slot.localScale = Vector3.one * scale;
+        f.Slot.localPosition = new(.12f, -.15f, .36f);
+        f.Slot.localRotation = Quaternion.Euler(20, -15, 30);
+        f.Tick();
+        f.Tick(1);
+        var actual = new List<Transform>();
+        f.Slot.GetComponentsInChildren(true, actual);
+        Check(actual.SequenceEqual(native.Prepend(f.Slot)), "The slot holds only the original native map hierarchy");
+        Check(f.Map.Changes == 0 && f.Map.GetZoomLevel() == initialZoom, "Layout changes never submit cockpit zoom commands");
+        CockpitMapWidget.ReleaseAll();
+        Check(f.Slot.childCount == 0, "Undocking leaves no orphaned controls");
+    }
+}
+using (var f = new Fixture())
+{
     var root = f.Map.gameObject.transform;
     root.localPosition = new(40, 50, 2);
     root.localScale = new(2, 2, 2);
@@ -178,9 +202,8 @@ using (var f = new Fixture())
 using (var f = new Fixture())
 {
     f.Tick();
-    var navigation = CockpitMapWidget.Navigation!;
-    navigation.Activate();
-    navigation.Pan(new(1, .5f), .05f);
+    f.Map.NativeZoom(2.6f);
+    var scans = f.Map.transform.ChildrenQueries;
     var aircraft = GameManager.Aircraft!;
     aircraft.transform.position = new(350, 20, -170);
     aircraft.transform.rotation = Quaternion.Euler(0, 65, 0);
@@ -190,16 +213,16 @@ using (var f = new Fixture())
     f.Terrain.color = nativeTint;
     f.Terrain.rectTransform.sizeDelta = new(1200, 800);
     f.Tick();
-    Check(!navigation.Selected, "Loading different terrain in the same lease cancels the previous map selection");
-    Check(CockpitMapWidget.Navigation == navigation, "Terrain change keeps the existing map lease and navigation");
+    Check(Math.Abs(f.Map.GetZoomLevel() - 2.6f) < .0001f, "Terrain replacement keeps the current zoom");
+    Check(f.Map.transform.ChildrenQueries == scans && CockpitMapNavigation.TryCenter(f.Map),
+        "Terrain change keeps the existing map lease and navigation");
     var ownship = aircraft.GlobalPosition().AsVector3() * f.Map.mapDisplayFactor;
     var ownshipInPanel = f.Slot.InverseTransformPoint(f.Terrain.transform.TransformPoint(new(ownship.x, ownship.z, 0)));
-    Check((ownshipInPanel - (Vector3)f.Slot.rect.center).sqrMagnitude < .00001f, "New terrain returns to current ownship instead of the old panned coordinate");
+    Check((ownshipInPanel - (Vector3)f.Slot.rect.center).sqrMagnitude < .00001f, "New terrain stays centered on the moving aircraft");
     Check(f.Terrain.sprite == terrain && f.Terrain.rectTransform.sizeDelta == new Vector2(1200, 800), "Native terrain sprite and dimensions are not replaced by refresh");
-    navigation.Activate();
+    f.Map.NativeZoom(2);
     f.Tick();
-    f.Tick();
-    Check(navigation.Selected, "An unchanged terrain sprite does not repeatedly cancel a fresh selection");
+    Check(Math.Abs(f.Map.GetZoomLevel() - 2) < .0001f, "Map refresh keeps the adjusted zoom");
     CockpitMapWidget.ReleaseAll();
     Check(f.Terrain.sprite == terrain && f.Terrain.color == nativeTint && f.Terrain.material == f.Material,
         "Release retains the new native terrain and tint while restoring its material");
@@ -208,23 +231,21 @@ using (var f = new Fixture())
 using (var f = new Fixture())
 {
     f.Tick();
-    var navigation = CockpitMapWidget.Navigation!;
-    navigation.Activate();
     f.Terrain.sprite = null;
     f.Tick();
-    Check(!CockpitMapWidget.Available && !navigation.Selected, "Missing terrain safely releases selection and availability");
+    Check(!CockpitHudWidgets.Content["map"], "Missing terrain clears the widget content flag");
     var scans = f.Map.transform.ChildrenQueries;
     f.Tick();
     f.Tick();
-    Check(CockpitMapWidget.Navigation == navigation && f.Map.transform.ChildrenQueries == scans,
+    Check(CockpitMapWidget.Owns(f.Terrain.transform) && f.Map.transform.ChildrenQueries == scans,
         "Repeated missing-sprite frames do not reborrow the map or rescan its hierarchy");
     var replacement = new Sprite();
     f.Terrain.sprite = replacement;
     f.Tick();
-    Check(CockpitMapWidget.Available && !navigation.Selected, "A new sprite after loading restores availability without stale selection");
-    Check(navigation.Activate(), "New terrain can be selected again");
+    Check(CockpitHudWidgets.Content["map"], "A new sprite after loading restores availability");
+    f.Map.NativeZoom(2.6f);
     f.Tick();
-    Check(navigation.Selected, "Recovered terrain selection stays active on subsequent frames");
+    Check(Math.Abs(f.Map.GetZoomLevel() - 2.6f) < .0001f, "Recovered terrain zoom stays active on subsequent frames");
     CockpitMapWidget.ReleaseAll();
     Check(f.Terrain.sprite == replacement, "Null-to-new terrain survives lease release");
 }
@@ -292,16 +313,13 @@ using (var f = new Fixture())
 }
 TerrainDetail.DropCache();
 count += NavigationChecks.Run();
-count += InteractionChecks.Run();
-Console.WriteLine($"{count} source-linked map widget lifecycle, navigation and touch checks passed.");
+Console.WriteLine($"{count} source-linked passive map, ownship tracking and native zoom checks passed.");
 
 sealed class Fixture : IDisposable
 {
     internal readonly RectTransform Parent, Slot;
     internal readonly DynamicMap Map;
     internal readonly Image Terrain, Forward;
-    internal readonly CombatHUD Hud;
-    internal readonly TargetListSelector Selector;
     internal readonly Material Material = new();
     internal readonly Color NativeColor = new(0, .3f, 0, .6f);
     private readonly CockpitMapWidget _adapter;
@@ -310,17 +328,11 @@ sealed class Fixture : IDisposable
         CockpitMapWidget.ReleaseAll();
         CockpitHudWidgets.Slots.Clear();
         CockpitHudWidgets.Content.Clear();
-        CockpitHudWidgets.Editing = false;
-        CockpitHudWidgets.Visible = true;
         GlobalPositions.Origin = Vector3.zero;
         Time.unscaledTime = 0;
         UnityEngine.XR.XRSettings.enabled = true;
         DynamicMap.mapMaximized = false;
         GameManager.Aircraft = CockpitHudWidgets.CurrentAircraft = new Aircraft();
-        Hud = new CombatHUD { aircraft = GameManager.Aircraft };
-        Selector = new TargetListSelector();
-        SceneSingleton<CombatHUD>.i = Hud;
-        SceneSingleton<TargetListSelector>.i = Selector;
         Parent = new GameObject("HUDMapAnchor").transform;
         var arrow = new GameObject("forwardRef");
         arrow.transform.SetParent(Parent, false);
@@ -362,8 +374,6 @@ sealed class Fixture : IDisposable
     {
         CockpitMapWidget.ReleaseAll();
         SceneSingleton<DynamicMap>.i = null;
-        SceneSingleton<CombatHUD>.i = null;
-        SceneSingleton<TargetListSelector>.i = null;
         SceneSingleton<CameraStateManager>.i = null;
         NOVR.APIBus.MainCamera = null;
         NOVR.APIBus.CockpitHudCamera = null;

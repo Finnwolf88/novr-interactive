@@ -33,7 +33,7 @@ public partial class NativeSettingsPanel : MonoBehaviour
     public void Initialize(NativeGameActionAdapter actions, RectTransform root)
     {
         _actions = actions;
-        _font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         BuildLayout(root);
     }
 
@@ -280,12 +280,11 @@ public partial class NativeSettingsPanel : MonoBehaviour
         AddToggleRow("Controller Menu Navigation", () => PlayerSettings.controllerMenuNavigation, value => NativePlayerSettingsAccess.SetPlayerBool("ControllerMenuNavigation", value, static assigned => PlayerSettings.controllerMenuNavigation = assigned, apply: true));
         AddToggleRow("Menu Weapon Safety", () => PlayerSettings.menuWeaponSafety, value => NativePlayerSettingsAccess.SetPlayerBool("MenuWeaponSafety", value, static assigned => PlayerSettings.menuWeaponSafety = assigned, apply: true));
         AddToggleRow("Invert Collective", () => PlayerSettings.invertCollective, value => NativePlayerSettingsAccess.SetPlayerBool("InvertCollective", value, static assigned => PlayerSettings.invertCollective = assigned, apply: true));
-        AddToggleRow("TrackIR", () => PlayerSettings.useTrackIR, value => NativePlayerSettingsAccess.SetPlayerBool("UseTrackIR", value, static assigned => PlayerSettings.useTrackIR = assigned, apply: true));
+        AddReadOnlyRow($"Head tracking in VR uses OpenXR. Desktop tracker: {(PlayerSettings.useTrackIR ? PlayerSettings.headTrackerType.ToString() : "Off")}");
         AddFloatRow("Virtual Joystick Sensitivity", () => PlayerSettings.virtualJoystickSensitivity, value => NativePlayerSettingsAccess.SetPlayerFloat("VirtualJoystickSensitivity", value, static assigned => PlayerSettings.virtualJoystickSensitivity = assigned, apply: true), 0f, 1f, 0.05f, value => $"{value:0.00}");
         AddFloatRow("Virtual Joystick Centering", () => PlayerSettings.virtualJoystickCentering, value => NativePlayerSettingsAccess.SetPlayerFloat("VirtualJoystickCentering", value, static assigned => PlayerSettings.virtualJoystickCentering = assigned, apply: true), 0f, 1f, 0.05f, value => $"{value:0.00}");
         AddFloatRow("View Sensitivity", () => PlayerSettings.viewSensitivity, value => NativePlayerSettingsAccess.SetPlayerFloat("ViewSensitivity", value, static assigned => PlayerSettings.viewSensitivity = assigned, apply: true), 0f, 1f, 0.05f, value => $"{value:0.00}");
         AddFloatRow("View Smoothing", () => PlayerSettings.viewSmoothing, value => NativePlayerSettingsAccess.SetPlayerFloat("ViewSmoothing", value, static assigned => PlayerSettings.viewSmoothing = assigned, apply: true), 0f, 1f, 0.05f, value => $"{value:0.00}");
-        AddFloatRow("Button Click Delay", () => PlayerSettings.clickDelay, value => NativePlayerSettingsAccess.SetPlayerFloat("ClickDelay", value, static assigned => PlayerSettings.clickDelay = assigned, apply: true), 0f, 1f, 0.05f, value => $"{value:0.00} s");
         AddFloatRow("Button Hold Delay", () => PlayerSettings.pressDelay, value => NativePlayerSettingsAccess.SetPlayerFloat("PressDelay", value, static assigned => PlayerSettings.pressDelay = assigned, apply: true), 0f, 1f, 0.05f, value => $"{value:0.00} s");
     }
 
@@ -312,13 +311,13 @@ public partial class NativeSettingsPanel : MonoBehaviour
         AddToggleRow("Lag PIP", () => PlayerSettings.lagPip, value => NativePlayerSettingsAccess.SetHudBool("LagPip", value, static assigned => PlayerSettings.lagPip = assigned));
         AddToggleRow("Range Circle", () => PlayerSettings.rangeCircle, value => NativePlayerSettingsAccess.SetHudBool("RangeCircle", value, static assigned => PlayerSettings.rangeCircle = assigned));
         AddToggleRow("Gauges", () => PlayerSettings.gauges, value => NativePlayerSettingsAccess.SetHudBool("Gauges", value, static assigned => PlayerSettings.gauges = assigned));
-        AddToggleRow("HUD Weapons", () => PlayerSettings.hudWeapons, value => NativePlayerSettingsAccess.SetHudBool("HUDWeapons", value, static assigned => PlayerSettings.hudWeapons = assigned));
+        AddOptionRow("Weapons and countermeasures", new[] { "Physical HUD", "Top right", "Hidden" },
+            () => PlayerSettings.hudWeapons, NativePlayerSettingsAccess.SetWeaponIndicator);
         AddFloatRow("HMD Width", () => PlayerSettings.hmdWidth, value => NativePlayerSettingsAccess.SetHudFloat("HMDWidth", value, static assigned => PlayerSettings.hmdWidth = assigned), 500f, hmdWidthMax, 10f, value => $"{value:0} px");
         AddFloatRow("HMD Height", () => PlayerSettings.hmdHeight, value => NativePlayerSettingsAccess.SetHudFloat("HMDHeight", value, static assigned => PlayerSettings.hmdHeight = assigned), 500f, 1080f, 10f, value => $"{value:0} px");
         AddFloatRow("HMD Side Distance", () => PlayerSettings.hmdSideDist, value => NativePlayerSettingsAccess.SetHudFloat("HMDSideDist", value, static assigned => PlayerSettings.hmdSideDist = assigned), 100f, hmdSideDistMax, 5f, value => $"{value:0} px");
         AddFloatRow("HMD Side Angle", () => PlayerSettings.hmdSideAngle, value => NativePlayerSettingsAccess.SetHudFloat("HMDSideAngle", value, static assigned => PlayerSettings.hmdSideAngle = assigned), 0f, 90f, 1f, value => $"{value:0} deg");
         AddFloatRow("HMD Top Height", () => PlayerSettings.hmdTopHeight, value => NativePlayerSettingsAccess.SetHudFloat("HMDTopHeight", value, static assigned => PlayerSettings.hmdTopHeight = assigned), -hmdTopHeightMax, hmdTopHeightMax, 5f, value => $"{value:0} px");
-        AddFloatRow("HMD Hide Distance", () => PlayerSettings.hmdHideDist, value => NativePlayerSettingsAccess.SetHudFloat("HMDHideDist", value, static assigned => PlayerSettings.hmdHideDist = assigned), 0.2f, 1f, 0.05f, value => $"{value * 100f:0}%");
         AddFloatRow("HMD Icon Size", () => PlayerSettings.hmdIconSize, value => NativePlayerSettingsAccess.SetHudFloat("HMDIconSize", value, static assigned => PlayerSettings.hmdIconSize = assigned), 10f, 80f, 5f, value => $"{value:0}");
         AddFloatRow("HUD Text Size", () => PlayerSettings.hudTextSize, value => NativePlayerSettingsAccess.SetHudFloat("HUDTextSize", value, static assigned => PlayerSettings.hudTextSize = assigned), 20f, 80f, 2f, value => $"{value:0}");
         AddFloatRow("HMD Text Size", () => PlayerSettings.hmdTextSize, value => NativePlayerSettingsAccess.SetHudFloat("HMDTextSize", value, static assigned => PlayerSettings.hmdTextSize = assigned), 20f, 80f, 2f, value => $"{value:0}");

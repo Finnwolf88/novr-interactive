@@ -117,9 +117,4 @@ namespace NOVR.VrCamera
 namespace NOVR.VrUi.SpecialBehavior
 {
     internal static class CockpitHudWidgets { internal static bool Editing; }
-    internal static class CockpitMapInteraction
-    {
-        internal static bool Reserves;
-        internal static bool ReservesThumbstick(bool left) => Reserves;
-    }
 }

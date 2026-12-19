@@ -10,35 +10,70 @@ internal static class ControllerMapPatch
     private static readonly MaximizedMapCommandInput CommandInput = new();
     private static bool _inMapControls;
     private static bool _inIconClick;
-    private static int _sampledFrame = -1;
+    private static bool _issueOrder;
+    private static DynamicMap? _sampledMap;
 
-    private static void SampleMaximizedMapInput(VrUiCursor? cursor, out bool pointerLeft, out ControllerSample pointerHand, out ControllerSample otherHand)
+    private static bool Commandable(MapIcon? selected) =>
+        selected is UnitMapIcon icon && icon != null && icon.unit != null && !icon.unit.disabled &&
+        icon.unit is ICommandable commandable && commandable.UnitCommand != null &&
+        DynamicMap.GetFactionMode(icon.unit.NetworkHQ) == FactionMode.Friendly;
+
+    // Native 0.35 starts an order only if the first icon is commandable.
+    internal static bool CanCommand(DynamicMap? map) =>
+        map != null && GameManager.gameState != GameState.Editor &&
+        map.selectedIcons != null && map.selectedIcons.Count > 0 && Commandable(map.selectedIcons[0]);
+
+    // Native Target Cancel can clear every icon in a mixed list, even if
+    // the first item is a weapon target. Protect the entire selection.
+    internal static bool HasCommandSelection(DynamicMap? map)
     {
-        pointerLeft = cursor?.IsControllerPointer == true
-            ? cursor.PointerHandLeft
-            : ModConfiguration.Instance.MotionControls.LeftHanded.Value;
+        if (map != null && map.selectedIcons != null)
+            foreach (var icon in map.selectedIcons)
+                if (Commandable(icon))
+                    return true;
+        return false;
+    }
+
+    private static bool ValidDestination(DynamicMap map, VrUiCursor cursor)
+    {
+        // The map backing extends into empty space around the terrain. Native
+        // right-click clears the route before checking the selected unit.
+        if (map.mapImage == null || map.mapBackground == null ||
+            map.mapImage.transform is not RectTransform image)
+            return false;
+        var bounds = map.mapBackground.rectTransform;
+        var point = cursor.CursorPosition;
+        return bounds.rect.Contains(bounds.InverseTransformPoint(point)) &&
+            image.rect.Contains(image.InverseTransformPoint(point));
+    }
+
+    private static void SampleMaximizedMapInput(VrUiCursor? cursor, out ControllerSample pointerHand, out ControllerSample otherHand)
+    {
+        var pointerLeft = cursor?.PointerHandLeft == true;
         pointerHand = TrackedControllers.Read(pointerLeft);
         otherHand = TrackedControllers.Read(!pointerLeft);
-
-        if (_sampledFrame == Time.frameCount)
+        var map = SceneSingleton<DynamicMap>.i;
+        if (_sampledMap != map)
+        {
+            CommandInput.Reset();
+            _sampledMap = map;
+        }
+        var bindings = ModConfiguration.Instance.ControllerBindings;
+        if (!CommandInput.BeginFrame(Time.frameCount, pointerLeft, bindings.ChangeVersion))
             return;
-        _sampledFrame = Time.frameCount;
 
-        var mapReady = DynamicMap.mapMaximized &&
-                       cursor?.ControllerOverMap == true &&
-                       !WristMenu.IsOpen &&
-                       !NativeHandOptionWheel.IsOpen &&
-                       TrackedControllers.Available;
+        const CursorFlags mapFlags = CursorFlags.Map | CursorFlags.CameraControlUI | CursorFlags.SelectionMenu;
+        var mapReady = DynamicMap.mapMaximized && cursor?.ControllerOverMap == true &&
+            (CursorManager.GetFlags() & ~mapFlags) == CursorFlags.None &&
+            !cursor.ControllerOverSelectable && !WristMenu.IsOpen && !GameplayUI.GameIsPaused &&
+            ControllerActions.MapAccessAvailable && TrackedControllers.Available;
         var pointerAvailable = mapReady && pointerHand.Valid && !NativeHandOptionWheel.OwnsHand(pointerLeft);
         var otherAvailable = mapReady && otherHand.Valid && !NativeHandOptionWheel.OwnsHand(!pointerLeft);
-        CommandInput.Update(
-            mapReady,
-            cursor?.ControllerOverSelectable == true,
-            pointerAvailable,
-            pointerHand.Grip,
-            pointerHand.Primary,
-            otherAvailable,
-            otherHand.Grip);
+        var selecting = cursor?.ControllerTriggerCapture == true;
+        CommandInput.Update(mapReady, cursor?.ControllerOverSelectable == true, pointerAvailable,
+            pointerHand.Grip, pointerHand.Primary, otherAvailable, otherHand.Grip, bindings.AllowPrimaryOrder, selecting);
+        CommandInput.UpdateSticks(pointerAvailable && pointerHand.HasAxis && !selecting, pointerHand.Axis.x, pointerHand.Axis.y,
+            otherAvailable && otherHand.HasAxis && !selecting, otherHand.Axis.x, otherHand.Axis.y);
     }
 
     [HarmonyPatch(typeof(DynamicMap), "MapControls")]
@@ -48,20 +83,20 @@ internal static class ControllerMapPatch
         private static void Prefix(DynamicMap __instance, ref Vector2 ___positionOffset, System.Action? ___onMapChanged)
         {
             var cursor = VrUiCursor.I;
-            SampleMaximizedMapInput(cursor, out var left, out var pointerHand, out var otherHand);
+            SampleMaximizedMapInput(cursor, out var pointerHand, out var otherHand);
             _inMapControls = DynamicMap.mapMaximized && cursor?.ControllerOverMap == true;
-            if (_inMapControls && CommandInput.CommandPressed && __instance.selectedIcons != null && __instance.selectedIcons.Count > 0)
-                InteractionHaptics.Pulse(pointerHand.Device, .20f, .025f);
-
-            if (cursor?.ControllerOverMap != true || WristMenu.IsOpen || NativeHandOptionWheel.IsOpen || !TrackedControllers.Available)
+            if (!_inMapControls)
                 return;
-            if (pointerHand.Valid && !NativeHandOptionWheel.OwnsHand(left))
+            _issueOrder = CommandInput.CommandPressed && CanCommand(__instance) && ValidDestination(__instance, cursor!);
+            if (_issueOrder)
+                InteractionHaptics.Pulse(pointerHand.Device, .20f, .025f);
+            if (CommandInput.ZoomReady)
             {
                 var zoom = PointerGeometry.Zoom(__instance.GetZoomLevel(), pointerHand.Axis.y, Time.unscaledDeltaTime);
                 if (!Mathf.Approximately(zoom, __instance.GetZoomLevel()))
                     __instance.SetZoomLevel(zoom);
             }
-            if (otherHand.Valid && !NativeHandOptionWheel.OwnsHand(!left))
+            if (CommandInput.PanReady)
             {
                 var pan = new Vector2(FlightControlMath.Axis(otherHand.Axis.x, 0.2f, 1), FlightControlMath.Axis(otherHand.Axis.y, 0.2f, 1));
                 ___positionOffset += pan * (300f * Mathf.Min(Time.unscaledDeltaTime, 0.05f) / Mathf.Max(1, __instance.GetZoomLevel()));
@@ -71,7 +106,7 @@ internal static class ControllerMapPatch
         }
 
         [HarmonyFinalizer]
-        private static void Finalizer() => _inMapControls = false;
+        private static void Finalizer() => _inMapControls = _issueOrder = false;
     }
 
     [HarmonyPatch(typeof(UnitMapIcon), nameof(UnitMapIcon.ClickIcon))]
@@ -83,7 +118,7 @@ internal static class ControllerMapPatch
             var cursor = VrUiCursor.I;
             if (!DynamicMap.mapMaximized || cursor?.ControllerOverMap != true)
                 return;
-            SampleMaximizedMapInput(cursor, out _, out _, out _);
+            SampleMaximizedMapInput(cursor, out _, out _);
             _inIconClick = true;
         }
 
@@ -97,8 +132,11 @@ internal static class ControllerMapPatch
         [HarmonyPostfix]
         private static void Postfix(int __0, ref bool __result)
         {
-            if (_inMapControls && __0 == 1 && CommandInput.CommandPressed)
+            if (_inMapControls && __0 == 1 && _issueOrder)
+            {
+                _issueOrder = false;
                 __result = true;
+            }
         }
     }
 
@@ -119,8 +157,13 @@ internal static class ControllerMapPatch
         [HarmonyPrefix]
         private static bool Prefix(DynamicMap __instance, float __0, ref Vector2 ___positionOffset, Vector2 ___stationaryOffset, System.Action? ___onMapChanged)
         {
-            // The selected cockpit map retains its center; an unselected map
-            // resumes ownship-follow. Neither uses a desktop mouse pivot.
+            // 0.35 stores onMapChanged on each map instance. Notify the
+            // injected delegate once for each accepted VR zoom.
+            if (!UnityEngine.XR.XRSettings.enabled)
+                return true;
+            if (!FlightControlMath.IsFinite(__0))
+                return false;
+            // Cockpit zoom stays centered on the aircraft.
             if (CockpitMapNavigation.TrySetZoom(__instance, __0))
             {
                 ___onMapChanged?.Invoke();
@@ -129,7 +172,7 @@ internal static class ControllerMapPatch
             if (!DynamicMap.mapMaximized && CockpitMapWidget.Owns(__instance.transform))
             {
                 var previous = __instance.GetZoomLevel();
-                if (previous <= 0 || !FlightControlMath.IsFinite(__0))
+                if (previous <= 0 || !FlightControlMath.IsFinite(previous))
                     return false;
                 var zoom = Mathf.Clamp(__0, 1, 12);
                 __instance.mapImage.transform.localScale *= zoom / previous;
@@ -141,7 +184,7 @@ internal static class ControllerMapPatch
             if (cursor?.ControllerOverMap != true)
                 return true;
             var oldScale = __instance.GetZoomLevel();
-            if (oldScale <= 0 || !FlightControlMath.IsFinite(__0))
+            if (oldScale <= 0 || !FlightControlMath.IsFinite(oldScale))
                 return false;
             var image = __instance.mapImage.transform;
             var anchor = cursor.CursorPosition;

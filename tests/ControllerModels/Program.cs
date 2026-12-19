@@ -327,9 +327,69 @@ Check(SteamVrRenderModels.OpenVrRuntimes("{ \"runtime\": [ \"C:\\\\Program Files
 Check(SteamVrRenderModels.OpenVrRuntimes("not json").Count == 0 && SteamVrRenderModels.OpenVrRuntimes("{\"runtime\": 3}").Count == 0, "A damaged path file yields nothing");
 Check(SteamVrRenderModels.LibraryFolders("\"libraryfolders\"\n{\n \"0\"\n {\n  \"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n }\n \"1\"\n {\n  \"path\"\t\t\"D:\\\\Games\"\n }\n}")
     .SequenceEqual(new[] { "C:\\Program Files (x86)\\Steam", "D:\\Games" }), "Steam's library list is read");
-Check(SteamVrRenderModels.FromLinuxPath("/home/p/.local/share/Steam") == "Z:\\home\\p\\.local\\share\\Steam" &&
+Check(SteamVrRenderModels.FromLinuxPath("/home/p/.local/share/Steam", windows: true) == "Z:\\home\\p\\.local\\share\\Steam" &&
       SteamVrRenderModels.FromLinuxPath("C:\\Steam") == "C:\\Steam" && SteamVrRenderModels.FromLinuxPath("") == null && SteamVrRenderModels.FromLinuxPath(null) == null,
     "A Linux path from Proton is reached through drive Z");
+Check(SteamVrRenderModels.FromLinuxPath("/home/p/.local/share/Steam", windows: false) == "/home/p/.local/share/Steam",
+    "The native player keeps Linux paths unchanged");
+if (Path.DirectorySeparatorChar == '/')
+{
+    var tmp = Directory.CreateTempSubdirectory("novr-controller-").FullName;
+    var manifest = Environment.GetEnvironmentVariable("XR_RUNTIME_JSON");
+    var registry = Environment.GetEnvironmentVariable("VR_PATHREG_OVERRIDE");
+    var steam = Environment.GetEnvironmentVariable("STEAM_COMPAT_CLIENT_INSTALL_PATH");
+    try
+    {
+        const string name = "novr_test_controller_left";
+        var client = Path.Combine(tmp, "Separate Steam");
+        var library = Path.Combine(tmp, "Second Library");
+        var runtime = Path.Combine(library, "steamapps", "common", "SteamVR");
+        var game = Path.Combine(tmp, "Isolated", "game", "NuclearOption_Data");
+        var directory = Path.Combine(runtime, "drivers", "frame_controller", "resources", "rendermodels", name);
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, name + ".obj"), "");
+        File.WriteAllText(Path.Combine(directory, name + ".json"), "");
+        Environment.SetEnvironmentVariable("XR_RUNTIME_JSON", Path.Combine(runtime, "steamxr_linux64.json"));
+        Check(SteamVrRenderModels.Find(name, game) == directory, "The active runtime resolves driver models outside the game library");
+        Environment.SetEnvironmentVariable("XR_RUNTIME_JSON", null);
+        var vrpath = Path.Combine(tmp, "openvrpaths.vrpath");
+        File.WriteAllText(vrpath, System.Text.Json.JsonSerializer.Serialize(new { runtime = new[] { runtime } }));
+        Environment.SetEnvironmentVariable("VR_PATHREG_OVERRIDE", vrpath);
+        Check(SteamVrRenderModels.Find(name, game) == directory, "A private XDG home can use the launcher's OpenVR path override");
+        Environment.SetEnvironmentVariable("VR_PATHREG_OVERRIDE", null);
+        Directory.CreateDirectory(Path.Combine(client, "steamapps"));
+        File.WriteAllText(Path.Combine(client, "steamapps", "libraryfolders.vdf"), $"\"path\" \"{library}\"");
+        Environment.SetEnvironmentVariable("STEAM_COMPAT_CLIENT_INSTALL_PATH", client);
+        Check(SteamVrRenderModels.Find(name, game) == directory, "A second native Steam library keeps Unix paths");
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable("XR_RUNTIME_JSON", manifest);
+        Environment.SetEnvironmentVariable("VR_PATHREG_OVERRIDE", registry);
+        Environment.SetEnvironmentVariable("STEAM_COMPAT_CLIENT_INSTALL_PATH", steam);
+        Directory.Delete(tmp, true);
+    }
+}
+foreach (var left in new[] { true, false })
+{
+    var grip = new ControllerGripMesh(left);
+    Check(grip.Points.All(p => Math.Abs(p.x) < .04f && Math.Abs(p.y) < .05f && Math.Abs(p.z) < .09f) &&
+        grip.Points.Min(p => p.z) < -.05f && grip.Points.Max(p => p.z) > .07f, "The fallback spans a hand around the OpenXR grip");
+    Check(grip.Points.MaxBy(p => p.y).x * (left ? 1 : -1) > .005f, "The fallback thumb rest faces inwards");
+    foreach (var triangles in new[] { grip.Shell, grip.Trim })
+    {
+        Check(triangles.Count > 0 && triangles.Count % 3 == 0 && triangles.All(i => i >= 0 && i < grip.Points.Count),
+            "The grip and its accents each have valid triangles");
+        System.Numerics.Vector3 Vertex(int i)
+        {
+            var (x, y, z) = grip.Points[triangles[i]];
+            return new(x, y, z);
+        }
+        Check(Enumerable.Range(0, triangles.Count / 3).All(n =>
+            System.Numerics.Vector3.Cross(Vertex(n * 3 + 1) - Vertex(n * 3), Vertex(n * 3 + 2) - Vertex(n * 3)).LengthSquared() > 1e-16f),
+            "Fallback geometry has no zero-area faces");
+    }
+}
 var listed = SteamVrRenderModels.ModelDirectories("root", "frame_controller_left", d => new[] { Path.Combine(d, "frame_controller"), Path.Combine(d, "htc") }).ToArray();
 Check(listed.Length == 3 && listed[0] == Path.Combine("root", "resources", "rendermodels", "frame_controller_left") &&
       listed[1] == Path.Combine("root", "drivers", "frame_controller", "resources", "rendermodels", "frame_controller_left"),
@@ -370,45 +430,54 @@ foreach (var parts in new[] { touchParts, frameParts })
             Check(list.All(c => c.Part is "trigger" or "thumbstick") && list.All(c => c.Title is "Trigger" or "Thumbstick"),
                 "Face buttons, grips and bumpers get no label on these screens: there is nothing to fly");
     }
-// ---- The full-screen map: its thumbsticks and the button that closes it ----
-ControllerActionBinding Defaults(ControllerBindingProfile profile, ControllerActionId action) => ControllerBindingDefaults.Get(profile, action);
+// ---- Full map: the laser controls navigation, the layout controls shortcuts ----
 foreach (var isFrame in new[] { false, true })
+foreach (var compact in new[] { false, true })
+foreach (var stickLeft in new[] { false, true })
+foreach (var pointerLeft in new[] { false, true })
+foreach (var left in new[] { false, true })
 {
-    var mapParts = isFrame ? frameParts : touchParts;
-    var mapProfile = isFrame ? ControllerBindingProfile.Frame : ControllerBindingProfile.Touch;
-    var mapRight = ControllerCallouts.Build(mapParts, ControllerHintContext.Map, false, true, isFrame, false, a => Defaults(mapProfile, a));
-    var mapLeft = ControllerCallouts.Build(mapParts, ControllerHintContext.Map, true, false, isFrame, false, a => Defaults(mapProfile, a));
-    Check(Detail(mapRight, "trigger") == "Select" && Detail(mapLeft, "trigger") == "Take the pointer", "Map: the trigger selects, the other hand's takes the pointer");
-    Check(Detail(mapLeft, "thumbstick") == "Move map\nClick: quick wheel" && Detail(mapRight, "thumbstick") == "Up / down: zoom map\nClick: quick wheel",
-        "Map: the left thumbstick moves it and the right one zooms, as the game's map patch has it");
-    // The default layout puts Map on B of the stick hand.
-    var close = mapRight.Single(c => c.Detail == "Close map");
-    Check(close.Part == "button_b" && close.Title == "B" && mapLeft.All(c => c.Detail != "Close map") && mapRight.Count == 3 && mapLeft.Count == 2,
-        "Map: the button bound to Map is labelled Close map, on the hand it is bound to, and nothing else is labelled");
-    var mirroredRight = ControllerCallouts.Build(mapParts, ControllerHintContext.Map, false, true, isFrame, true, a => Defaults(mapProfile, a));
-    var mirroredLeft = ControllerCallouts.Build(mapParts, ControllerHintContext.Map, true, false, isFrame, true, a => Defaults(mapProfile, a));
-    Check(Detail(mirroredLeft, "thumbstick").StartsWith("Up / down: zoom map") && Detail(mirroredRight, "thumbstick").StartsWith("Move map"),
-        "Map: a left-handed cockpit swaps which thumbstick zooms");
-    Check(mirroredRight.All(c => c.Detail != "Close map") && mirroredLeft.Count(c => c.Detail == "Close map") == 1,
-        "Map: and the close button moves to the left controller with the stick hand");
-    var rebound = ControllerCallouts.Build(mapParts, ControllerHintContext.Map, false, true, isFrame, false, a =>
-        a == ControllerActionId.Map ? new ControllerActionBinding(ControllerButton.Primary, ControllerHandRole.Right) :
-        new ControllerActionBinding(ControllerButton.None, ControllerHandRole.Stick));
-    Check(rebound.Single(c => c.Detail == "Close map").Part == "button_a", "Map: the label follows a rebound Map button");
-    var unbound = ControllerCallouts.Build(mapParts, ControllerHintContext.Map, false, true, isFrame, false,
-        _ => new ControllerActionBinding(ControllerButton.None, ControllerHandRole.Stick));
-    Check(unbound.Count == 2 && unbound.All(c => c.Part is "trigger" or "thumbstick"), "Map: with Map unbound only the trigger and thumbstick are labelled");
-    Check(ControllerCallouts.Build(mapParts, ControllerHintContext.Map, false, true).Count == 2, "Map: without bindings to read, the close button is simply not labelled");
-    // The other screens never read the bindings.
-    Check(ControllerCallouts.Build(mapParts, ControllerHintContext.Menus, false, true, isFrame, false, _ => throw new InvalidOperationException()).Count == 2 &&
-          ControllerCallouts.Build(mapParts, ControllerHintContext.AircraftSelection, false, false, isFrame, false, _ => throw new InvalidOperationException()).Count == 2,
-        "Menus and aircraft selection do not look at the bindings at all");
+    if (compact && isFrame)
+        continue;
+    var parts = isFrame ? frameParts : touchParts;
+    var profile = isFrame ? ControllerBindingProfile.Frame : ControllerBindingProfile.Touch;
+    var layout = compact ? TouchLayout.Compact : TouchLayout.Classic;
+    var close = ControllerBindingDefaults.Get(profile, ControllerActionId.Map, layout);
+    var cancel = ControllerBindingDefaults.Get(profile, ControllerActionId.MapCancel, layout);
+    var pointer = left == pointerLeft;
+    var shortcuts = new MapShortcuts(left, isFrame, stickLeft, close, cancel, true, !compact);
+    var labels = ControllerCallouts.Build(parts, ControllerHintContext.Map, left, pointer, isFrame, shortcuts);
+    var caption = shortcuts.Caption(left, isFrame, pointer);
+    Check(Detail(labels, "trigger") == (pointer ? "Select" : "Take the pointer"), "Only the pointer trigger selects");
+    Check(Detail(labels, "thumbstick") == (pointer ? "Up / down: zoom map" : "Move map") + "\nClick: quick wheel" &&
+        caption.Contains(pointer ? "Zoom" : "Pan"), "Both map hints follow the laser, independently of handedness");
+    Check(Detail(labels, "button_grip") == (pointer ? "Give order" : "Hold to append waypoint") &&
+        caption.Contains(pointer ? "Order" : "Append"), "Grip roles switch with the laser");
+    Check(labels.Any(c => c.Part != "button_grip" && c.Detail.Contains("Give order")) == (pointer && !compact) &&
+        caption.Contains("Grip or") == (pointer && !compact), "Primary order alias is Classic only and under the pointer");
+    Check(labels.Any(c => c.Detail.Contains("Close map")) == (left == stickLeft) &&
+        caption.Contains("Close map") == (left == stickLeft), "Map close remains on the stick hand, even after laser transfer");
+    var canCancel = !isFrame && (compact ? left == stickLeft : left != stickLeft);
+    Check(labels.Any(c => c.Detail.Contains("undo last target") && c.Detail.Contains("Hold to clear")) == canCancel &&
+        caption.Contains("Undo / hold") == canCancel, "Undo and hold-to-clear use the actual role on each layout");
+    if (!isFrame && left == stickLeft)
+        Check(labels.Single(c => c.Detail == "Close map").Title == (compact ? (left ? "X" : "A") : (left ? "Y" : "B")),
+            "Close map names the correct Touch button");
+    if (canCancel)
+        Check(labels.Single(c => c.Detail.Contains("undo last")).Title == (left ? "Y" : "B"),
+            "Cancel names the correct Touch button");
+    var hidden = new MapShortcuts(left, isFrame, stickLeft, default, default, false, true);
+    var unavailable = ControllerCallouts.Build(parts, ControllerHintContext.Map, left, pointer, isFrame, hidden);
+    Check(unavailable.Count == 2 && unavailable.All(c => c.Part is "trigger" or "thumbstick"),
+        "No shortcut or order hints for suppressed bindings, missing targets and unavailable commands");
+    Check(ControllerCallouts.Build(parts, ControllerHintContext.Menus, left, true, isFrame, shortcuts).Count == 2,
+        "The map shortcuts cannot leak into ordinary menus");
 }
-var dpad = ControllerCallouts.Build(frameParts, ControllerHintContext.Map, true, false, true, false, a =>
-    a == ControllerActionId.Map ? new ControllerActionBinding(ControllerButton.Primary, ControllerHandRole.Left) :
-    new ControllerActionBinding(ControllerButton.None, ControllerHandRole.Stick));
-Check(dpad.Single(c => c.Detail == "Close map").Part == "dpad" && dpad.Single(c => c.Detail == "Close map").Title == "D-pad ↓",
-    "Map: on the Frame's left controller a D-pad direction bound to Map is named with its arrow");
+var custom = new MapShortcuts(true, true, false, new(ControllerButton.Primary, ControllerHandRole.Left),
+    new(ControllerButton.Top, ControllerHandRole.Throttle), true, false);
+var dpad = ControllerCallouts.Build(frameParts, ControllerHintContext.Map, true, false, true, custom);
+Check(Detail(dpad, "dpad").Contains("↓ Close map") && Detail(dpad, "dpad").Contains("↑ Tap to undo last") &&
+    dpad.Single(c => c.Part == "dpad").Title == "D-pad", "A rebound Frame D-pad uses one leader with both physical directions");
 foreach (var part in new[] { "body", "status", "button_system", "nonsense", "" })
     Check(!ControllerCallouts.TryGetButton(part, true, true, out _) && !ControllerCallouts.TryGetButton(part, false, false, out _), "Not a bindable button: " + part);
 Check(ControllerCallouts.Lines(new ControllerCallout("trigger", "Trigger", "Select")) == 2 &&

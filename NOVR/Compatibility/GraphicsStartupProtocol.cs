@@ -10,6 +10,7 @@ namespace NOVR.Compatibility;
 internal static class GraphicsStartupProtocol
 {
     internal const string RetryVariable = "NOVR_D3D11_RELAUNCH";
+    internal const string ProtonVulkanVariable = "NOVR_PROTON_VULKAN";
     internal const string ParentIdVariable = "NOVR_D3D11_PARENT_ID";
     internal const string ParentStartVariable = "NOVR_D3D11_PARENT_START";
     internal const string FlatArgument = "-novr-flat";
@@ -69,20 +70,36 @@ internal static class GraphicsStartupProtocol
         return result.Append(FlatArgument).ToString();
     }
 
-    // Restart in VR: the flat flag goes and Direct3D 11 is selected, exactly
-    // as the automatic startup handoff would.
-    internal static string BuildVrArguments(IEnumerable<string> arguments)
+    // Require an unambiguous renderer selection. In particular, Vulkan layer
+    // options do not imply that the user wants a different graphics API.
+    internal static bool RequestsVulkan(IEnumerable<string> arguments)
+    {
+        var requested = false;
+        foreach (var argument in arguments)
+        {
+            if (string.Equals(argument, "-force-vulkan", StringComparison.OrdinalIgnoreCase))
+                requested = true;
+            else if (RendererArguments.Contains(argument))
+                return false;
+        }
+        return requested;
+    }
+
+    internal static string BuildVrArguments(IEnumerable<string> arguments, bool protonVulkan = false)
     {
         var kept = new List<string>();
         foreach (var argument in arguments)
             if (!IsFlatArgument(argument))
                 kept.Add(argument);
-        return BuildD3D11Arguments(kept);
+        return BuildRendererArguments(kept, protonVulkan && RequestsVulkan(kept) ? "-force-vulkan" : "-force-d3d11");
     }
 
     // Input excludes argv[0]. Keep unknown flags and values, including the user's
     // display, GPU-selection and log options. Replace only exact API selectors.
-    internal static string BuildD3D11Arguments(IEnumerable<string> arguments)
+    internal static string BuildD3D11Arguments(IEnumerable<string> arguments) =>
+        BuildRendererArguments(arguments, "-force-d3d11");
+
+    private static string BuildRendererArguments(IEnumerable<string> arguments, string renderer)
     {
         var result = new StringBuilder();
         foreach (var argument in arguments)
@@ -95,7 +112,7 @@ internal static class GraphicsStartupProtocol
         }
         if (result.Length > 0)
             result.Append(' ');
-        return result.Append("-force-d3d11").ToString();
+        return result.Append(renderer).ToString();
     }
 
     // Windows CreateProcess/CommandLineToArgvW quoting, also used by the Windows
