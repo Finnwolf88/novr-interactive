@@ -1,4 +1,4 @@
-# NOVR Interactive 0.5.0.12 · Nuclear Option 0.35
+# NOVR Interactive 0.5.0.13 test build · Nuclear Option 0.35
 
 An experimental OpenXR VR mod for [Nuclear Option](https://store.steampowered.com/app/2168680/Nuclear_Option/) featuring virtual HOTAS flight controls, articulated pilot hands, native VR menus, customizable cockpit and wrist HUD widgets, and configurable Steam Frame / Quest Touch controller bindings.
 
@@ -14,9 +14,17 @@ An experimental OpenXR VR mod for [Nuclear Option](https://store.steampowered.co
 
 ## Compatibility
 
-This release targets Nuclear Option **0.35** (Steam build 27462665). The Windows x64 build uses OpenXR and defaults to D3D11 under Proton. Vulkan is experimental on Proton. A separate [native Linux preview](docs/LINUX_PREVIEW.md) uses Vulkan and LinuxXR. Native SteamVR startup and controller rendering reached the menu on Steam Frame. Both Vulkan paths also passed simulated stereo checks. Flight timing, multiplayer and in-headset alignment need validation.
+This build targets Nuclear Option **0.35**. The Windows x64 build uses OpenXR and defaults to D3D11 under Proton. Vulkan is experimental on Proton. A separate [native Linux preview](docs/LINUX_PREVIEW.md) uses Vulkan and LinuxXR. Native SteamVR startup and controller rendering reached the menu on Steam Frame. Both Vulkan paths also passed simulated stereo checks. Flight timing, multiplayer and in-headset alignment need validation.
 
 The default VR HUD uses the game's LegacyCanvas and restores the previous choice on exit. To try the 0.35 physical HUD, select Physical 3D in the game and launch with `NOVR_PHYSICAL_HUD=1`. Verify both eyes on the ground first. Removing the launch option restores the default behavior.
+
+### Changes in 0.5.0.13 (testing)
+
+- Some OpenXR runtimes provide a mesh that tells Unity which parts of each eye are visible. In 0.35 the game can turn black in flight when Unity tries to use a missing shader pass for that mesh. NOVR now uses the available fullscreen pass for affected views. The game still controls exposure and color grading.
+- On Windows and Proton with Direct3D 11, NOVR can recover a desktop window stuck on the splash screen. If Unity’s mirror shader is unavailable and the runtime provides no native copy, NOVR copies the existing left eye to the monitor. Set `NOVR_DESKTOP_MIRROR=0` to disable this fallback or `1` to force the copy in multipass VR.
+- The legacy helmet readouts now use **HMD Bearing Angle** to determine when they appear as you look away from the forward HUD. The HUD settings page also includes **HMD Dock Angle** and **HUD Time**.
+
+Thanks to [Finnwolf88 for PR #8](https://github.com/SilentHeron/novr-interactive/pull/8), including the Unity 6 compatibility investigation, identification of the missing shader pass, and helmet display and settings fixes. This build adapts those changes to the existing 0.35 camera and HUD systems.
 
 ### Changes in 0.5.0.12
 
@@ -86,7 +94,7 @@ The default VR HUD uses the game's LegacyCanvas and restores the previous choice
 ### Changes in 0.5.0.2
 
 - The startup and overlay cameras now use the 0.35 cockpit renderer to draw the interface in both eyes. The menu aligns to the first tracked headset heading when OpenXR gains focus.
-- For a Proton window stuck on the loading image, set `NOVR_DESKTOP_MIRROR=1` before launch. In multipass VR this copies a centered crop of the left eye to the monitor. The local preview launcher enables it. Other launches keep Unity's normal mirror.
+- For a Proton window stuck on the loading image, set `NOVR_DESKTOP_MIRROR=1` before launch. In multipass VR this copies a centered crop of the left eye to the monitor. See the 0.5.0.13 notes above for automatic detection.
 
 ### Changes in 0.5.0.1
 
@@ -118,7 +126,9 @@ The default VR HUD uses the game's LegacyCanvas and restores the previous choice
 
 Close Nuclear Option and back up the game folder and settings. To keep the Steam installation vanilla, use a separate copy of the 0.35 Windows x64 game. On first launch NOVR may install its OpenXR files and restart the game once.
 
-Choose one method from the [v0.5.0.12 release](https://github.com/SilentHeron/novr-interactive/releases/tag/v0.5.0.12).
+For the **0.5.0.13 test build**, verify `NOVR-Interactive-0.5.0.13.zip` against its matching `.sha256` file and follow the manual installation instructions below using that ZIP. To roll back, repeat the procedure with the 0.5.0.12 ZIP.
+
+For the **published version**, choose one method from the [v0.5.0.12 release](https://github.com/SilentHeron/novr-interactive/releases/tag/v0.5.0.12).
 
 - **Windows x64** — Run `NOVR.Installer-Win.exe` and select the game folder that contains `NuclearOption.exe`.
 - **Linux with Proton** — Run `chmod +x NOVR.Installer-Linux` and then `./NOVR.Installer-Linux`. Select the Windows game installation. The [native Linux preview](docs/LINUX_PREVIEW.md) has separate setup instructions.
