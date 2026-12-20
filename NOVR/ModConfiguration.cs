@@ -75,10 +75,17 @@ public class ModConfiguration
             "Saved preference only. The 0.35 preview lets the game render both eyes independently.");
         HideDistantCloudsInVr = config.Bind("VR View", "Hide Distant Cloud Banks", false,
             "Saved preference only. The 0.35 preview uses the game's weather in every session.");
-        // A 0.34 install wrote true by default. Require a fresh opt-in for the
-        // changed instrument cameras and leave the old key alone for rollback.
-        HalfRateCockpitScreens = config.Bind("VR Performance", "Half-Rate Cockpit Screens (0.35)", false,
-            "Alternate the tactical screen and target camera across frames. Leave off for full-rate instruments.");
+        HalfRateCockpitScreens = config.Bind("VR Performance", "Half-Rate Cockpit Screens (0.35)", true,
+            "Alternate the tactical screen and target camera across VR frames. The HUD stays at full rate. Turn off to update both screens every frame.");
+        // 0.5.0.11 saved false even when the pilot never touched the switch.
+        // Record the upgrade on fresh installs too so later opt-outs survive.
+        var halfRateDefaultApplied = config.Bind("VR Performance", "Half-Rate Cockpit Screens Default Applied (0.35)", false,
+            "Enables half-rate cockpit screens once on upgrade. Later changes to the screen setting are preserved.");
+        if (!halfRateDefaultApplied.Value)
+        {
+            HalfRateCockpitScreens.Value = true;
+            halfRateDefaultApplied.Value = true;
+        }
         TargetCue = config.Bind("VR HUD", "Target Aim Cue", global::NOVR.MotionControls.TargetCueMode.Context,
             "Context shows the look-direction cue only near a selectable target that is not already in your target list. Pressing Select over empty space does not show it. Always keeps it visible during cockpit flight; Off hides it. Brightness follows the HUD instruments. Target diamonds and weapon sights are unchanged.");
         LookCue = new MotionControls.GazeCueSettings(config);

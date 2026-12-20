@@ -37,7 +37,7 @@ void StepUpdate() => update.Invoke(cadence, null);
 ModConfiguration.Current = null;
 Check(!CockpitScreenCadence.Enabled, "Enabled is false before configuration initializes");
 ModConfiguration.Current = new ModConfiguration();
-Check(!CockpitScreenCadence.Enabled, "0.35 cockpit screens default to full rate");
+Check(CockpitScreenCadence.Enabled, "0.35 cockpit screens default to half rate");
 CockpitScreenCadence.SetEnabled(false);
 Check(!CockpitScreenCadence.Enabled, "SetEnabled(false) updates ModConfiguration");
 CockpitScreenCadence.SetEnabled(true);

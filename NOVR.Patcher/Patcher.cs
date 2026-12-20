@@ -8,8 +8,8 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using NOVR.Compatibility;
 
-[assembly: AssemblyVersion("0.5.0.11")]
-[assembly: AssemblyFileVersion("0.5.0.11")]
+[assembly: AssemblyVersion("0.5.0.12")]
+[assembly: AssemblyFileVersion("0.5.0.12")]
 
 public class Patcher
 {

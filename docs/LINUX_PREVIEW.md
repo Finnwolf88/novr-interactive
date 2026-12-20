@@ -1,6 +1,6 @@
 # Native Linux preview for Nuclear Option 0.35
 
-NOVR 0.5.0.11 targets Steam build 27462665. Both players use Unity 6000.3.28f1, OpenXR, multipass stereo and the same cockpit recorder. Windows defaults to D3D11 through Proton. Linux uses Vulkan with [LinuxXR 0.3.3](https://github.com/Tyroonis/UnityXR-Linux/releases/tag/v0.3.3). A simulated OpenXR system verified Vulkan submission and controller discovery. Physical headset behavior and performance need a live flight.
+NOVR 0.5.0.12 targets Steam build 27462665. Both players use Unity 6000.3.28f1, OpenXR, multipass stereo and the same cockpit recorder. Windows defaults to D3D11 through Proton. Linux uses Vulkan with [LinuxXR 0.3.3](https://github.com/Tyroonis/UnityXR-Linux/releases/tag/v0.3.3). A simulated OpenXR system verified Vulkan submission and controller discovery. Physical headset behavior and performance need a live flight.
 
 ## SteamVR startup fix
 
@@ -51,7 +51,7 @@ With the game closed, set the desired variable to 1 in the launch environment. R
 | Variable | What to check |
 | --- | --- |
 | `NOVR_PHYSICAL_HUD` | Select Physical 3D in the game. Verify alignment, cue selection, zoom, map return and ejection. The legacy canvas is the default VR path. |
-| `NOVR_HALF_SCREENS` | Tactical and target cameras alternate updates. Check instrument motion and readability. |
+| `NOVR_HALF_SCREENS` | Set to 1 to force half-rate screens for this session. Fresh installs and upgrades from 0.5.0.11 start at half rate. For a full-rate comparison, turn off **View → Display → Performance → Half-rate screens** in the wrist menu. |
 | `NOVR_LIGHTER_CLOUDS` | Single-player cloud effects use 75% of each original dimension down to a one-eighth floor. Check cloud edges. |
 | `NOVR_SHARED_SHADOWS` | The second eye can reuse an exact match of the sun shadow cascades. Mismatched projections can give zero reuse. Check both eyes for flicker. |
 | `NOVR_LINUX_SINGLE_PASS` | Native stereo trial. Disable VRS and recording for this test. Inspect both eyes for missing effects and UI. |

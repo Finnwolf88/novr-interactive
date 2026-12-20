@@ -264,6 +264,6 @@ namespace NOVR
         internal static ModConfiguration? Current;
         internal static ModConfiguration Instance => Current ?? throw new InvalidOperationException("uninitialized");
         internal readonly Setting ShareEyeShadows = new(true);
-        internal readonly Setting HalfRateCockpitScreens = new(false);
+        internal readonly Setting HalfRateCockpitScreens = new(true);
     }
 }

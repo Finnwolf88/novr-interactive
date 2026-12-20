@@ -53,8 +53,9 @@ Check(first.ImageQuality.DitherGradients.Value && first.ImageQuality.RemoveResti
     "The four low-cost image options are on for new configurations.");
 Check(firstFile.BoundKeys.Count(key => key is "Dither Gradients" or "Remove Resting Vignette" or "Filter Cockpit Screens" or "Smooth Cockpit Map") == 4,
     "Each image option is its own setting.");
-Check(!first.ShareEyeShadows.Value && !first.HalfRateCockpitScreens.Value && !first.HideDistantCloudsInVr.Value,
-    "New settings preserve the native shadow, instrument and weather behavior.");
+Check(first.HalfRateCockpitScreens.Value, "New configurations alternate tactical and target screen updates by default.");
+Check(!first.ShareEyeShadows.Value && !first.HideDistantCloudsInVr.Value,
+    "New settings preserve native shadows and weather.");
 Check(firstFile.BoundKeys.Count(key => key is "Share Shadows Between Eyes" or "Half-Rate Cockpit Screens (0.35)") == 2,
     "The preview binds an independent cadence preference and keeps the shadow preference.");
 Check(first.SeatClearanceEnabled.Value, "Head clearance is enabled by default for new settings.");
@@ -88,7 +89,8 @@ nextFile.Seed("Comfort", "Head Clearance Radius", .16f);
 nextFile.Seed("VR Performance", "Fixed Foveated Rendering", FixedFoveationLevel.Balanced);
 nextFile.Seed("VR Performance", "Fixed Foveation Center Scale", 1.24f);
 nextFile.Seed("VR Performance", "Eye Tracked Foveation", true);
-nextFile.Seed("VR Performance", "Half-Rate Cockpit Screens (0.35)", true);
+nextFile.Seed("VR Performance", "Half-Rate Cockpit Screens (0.35)", false);
+nextFile.Seed("VR Performance", "Half-Rate Cockpit Screens Default Applied (0.35)", true);
 nextFile.Seed("VR Image", "Remove Resting Vignette", false);
 nextFile.Seed("VR Image", "Smooth Cockpit Map", false);
 nextFile.BeforeBind = _ => Check(ReferenceEquals(first, ModConfiguration.Current), "Successful replacement publishes only after its last bind.");
@@ -100,8 +102,8 @@ Check(!next.SeatClearanceEnabled.Value && next.SeatClearanceRadius.Value == .16f
 Check(!next.ImageQuality.RemoveRestingVignette.Value && !next.ImageQuality.SmoothCockpitMap.Value &&
       next.ImageQuality.DitherGradients.Value && next.ImageQuality.FilterCockpitScreens.Value,
     "Image options a player switched off stay off; the others keep their defaults.");
-Check(next.HalfRateCockpitScreens.Value && !first.HalfRateCockpitScreens.Value,
-    "Explicit 0.35 half-rate cockpit screen opt-in survives binding without changing the previous configuration.");
+Check(!next.HalfRateCockpitScreens.Value && first.HalfRateCockpitScreens.Value,
+    "A full-rate preference saved after the upgrade survives binding without changing the previous configuration.");
 Check(next.FixedFoveation.RequestedLevel == FixedFoveationLevel.Balanced,
     "An explicit saved fixed-foveation preference survives configuration initialization.");
 Check(next.FixedFoveation.RequestedCenterScale == 1.24f && first.FixedFoveation.RequestedCenterScale == 1f,
@@ -182,14 +184,30 @@ foreach (var savedPreference in new[] { false, true })
 {
     var oldFile = new ConfigFile();
     oldFile.Seed("VR Performance", "Share Shadows Between Eyes", savedPreference);
-    oldFile.Seed("VR Performance", "Half-Rate Cockpit Screens", true);
+    oldFile.Seed("VR Performance", "Half-Rate Cockpit Screens", savedPreference);
     oldFile.Seed("VR View", "Hide Distant Cloud Banks", savedPreference);
     var old = new ModConfiguration(oldFile);
     Check(old.ShareEyeShadows.Value == savedPreference && old.HideDistantCloudsInVr.Value == savedPreference,
         "Legacy opt-in and opt-out values are preserved without a default-on migration.");
-    Check(!old.HalfRateCockpitScreens.Value, "A 0.34 default cannot opt a player into reduced instrument cadence.");
+    Check(old.HalfRateCockpitScreens.Value, "A 0.34 key alone leaves the new 0.35 default in effect.");
     Check(oldFile.BindCount == firstFile.BindCount, "The configuration binds a consistent set of keys.");
+
+    var upgradeFile = new ConfigFile();
+    upgradeFile.Seed("VR Performance", "Half-Rate Cockpit Screens (0.35)", savedPreference);
+    var upgraded = new ModConfiguration(upgradeFile);
+    Check(upgraded.HalfRateCockpitScreens.Value, "Both saved 0.5.0.11 values start the upgrade at half rate.");
+    Check(upgradeFile.Bind("VR Performance", "Half-Rate Cockpit Screens Default Applied (0.35)", false, "").Value,
+        "The upgrade is recorded even when half rate was already enabled.");
+    upgraded.HalfRateCockpitScreens.Value = false;
+    Check(!new ModConfiguration(upgradeFile).HalfRateCockpitScreens.Value,
+        "Switching back to full rate after the upgrade survives a restart.");
 }
+
+var freshFile = new ConfigFile();
+var fresh = new ModConfiguration(freshFile);
+fresh.HalfRateCockpitScreens.Value = false;
+Check(!new ModConfiguration(freshFile).HalfRateCockpitScreens.Value,
+    "A new pilot can switch to full rate on the first launch and keep it on the next launch.");
 
 MotionControlMigrationChecks.Run(Check);
 Console.WriteLine($"PASS {checks} configuration lifecycle checks (production ModConfiguration, configuration boundary doubles).");

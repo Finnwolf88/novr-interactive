@@ -31,7 +31,7 @@ check_tree() {
 check_tree "$game"
 check_tree "$payload"
 check_tree "$provider"
-[[ $(<"$payload/$novr/version.txt") == 0.5.0.11 ]] || fail "Wrong managed plugin version."
+[[ $(<"$payload/$novr/version.txt") == 0.5.0.12 ]] || fail "Wrong managed plugin version."
 [[ -s $provider/LinuxXR-NOVR-source.tar.gz ]] || fail "Missing LinuxXR source bundle."
 provider_sha=7f9c756529c6229733c4223c4d1e3e95f4e00d24e343f22ba6a5dff6cba786b0
 (cd "$provider" && printf '%s  libLinuxXR.so\n' "$provider_sha" | sha256sum --check -) ||

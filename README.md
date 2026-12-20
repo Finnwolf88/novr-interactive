@@ -1,4 +1,4 @@
-# NOVR Interactive 0.5.0.11 · Nuclear Option 0.35
+# NOVR Interactive 0.5.0.12 · Nuclear Option 0.35
 
 An experimental OpenXR VR mod for [Nuclear Option](https://store.steampowered.com/app/2168680/Nuclear_Option/) featuring virtual HOTAS flight controls, articulated pilot hands, native VR menus, customizable cockpit and wrist HUD widgets, and configurable Steam Frame / Quest Touch controller bindings.
 
@@ -17,6 +17,11 @@ An experimental OpenXR VR mod for [Nuclear Option](https://store.steampowered.co
 This release targets Nuclear Option **0.35** (Steam build 27462665). The Windows x64 build uses OpenXR and defaults to D3D11 under Proton. Vulkan is experimental on Proton. A separate [native Linux preview](docs/LINUX_PREVIEW.md) uses Vulkan and LinuxXR. Native SteamVR startup and controller rendering reached the menu on Steam Frame. Both Vulkan paths also passed simulated stereo checks. Flight timing, multiplayer and in-headset alignment need validation.
 
 The default VR HUD uses the game's LegacyCanvas and restores the previous choice on exit. To try the 0.35 physical HUD, select Physical 3D in the game and launch with `NOVR_PHYSICAL_HUD=1`. Verify both eyes on the ground first. Removing the launch option restores the default behavior.
+
+### Changes in 0.5.0.12
+
+- **Half-rate screens** now starts on for new installs and upgrades, including 0.5.0.11. This reduces the work of drawing the cockpit video feed when you select a target. HUD markers and head tracking still update every frame.
+- If you prefer both instruments to refresh every frame, turn off **View → Display → Performance → Half-rate screens** after updating. NOVR remembers that choice.
 
 ### Changes in 0.5.0.11
 
@@ -113,11 +118,11 @@ The default VR HUD uses the game's LegacyCanvas and restores the previous choice
 
 Close Nuclear Option and back up the game folder and settings. To keep the Steam installation vanilla, use a separate copy of the 0.35 Windows x64 game. On first launch NOVR may install its OpenXR files and restart the game once.
 
-Choose one method from the [v0.5.0.11 release](https://github.com/SilentHeron/novr-interactive/releases/tag/v0.5.0.11).
+Choose one method from the [v0.5.0.12 release](https://github.com/SilentHeron/novr-interactive/releases/tag/v0.5.0.12).
 
 - **Windows x64** — Run `NOVR.Installer-Win.exe` and select the game folder that contains `NuclearOption.exe`.
 - **Linux with Proton** — Run `chmod +x NOVR.Installer-Linux` and then `./NOVR.Installer-Linux`. Select the Windows game installation. The [native Linux preview](docs/LINUX_PREVIEW.md) has separate setup instructions.
-- **Manual installation with BepInEx 5 x64** — Download `NOVR-Interactive-0.5.0.11.zip` and verify it against `NOVR-Interactive-0.5.0.11.zip.sha256`. Move earlier NOVR plugin and patcher folders outside the game directory. Keep `BepInEx/config`. Copy the ZIP’s `plugins` and `patchers` folders into the game’s `BepInEx` folder.
+- **Manual installation with BepInEx 5 x64** — Download `NOVR-Interactive-0.5.0.12.zip` and verify it against `NOVR-Interactive-0.5.0.12.zip.sha256`. Move earlier NOVR plugin and patcher folders outside the game directory. Keep `BepInEx/config`. Copy the ZIP’s `plugins` and `patchers` folders into the game’s `BepInEx` folder.
 
 1. Confirm that `BepInEx/plugins/NOVR/NOVR.dll` and `BepInEx/patchers/NOVR/NOVR.Patcher.dll` exist after installation.
 2. Start the PC OpenXR runtime with the headset connected. Launch the test copy using `-force-d3d11`. For Windows BepInEx under Proton use `WINEDLLOVERRIDES="winhttp=n,b"` in the test process environment. Keep the default game launch options unchanged.
@@ -203,7 +208,11 @@ Defaults assume **right-handed flight stick** (throttle/collective on left). Ena
 
 ### VR performance
 
-The game handles volumetric clouds and both eye shadow passes. The tracked camera inherits the base camera's cloud marker. The half-rate display option is available for testing under **View → Display → Performance**. Leave it off for the initial headset test.
+**Half-rate screens** is on by default. The cockpit tactical screen and target camera take turns updating on alternate VR frames. Head tracking and HUD markers update every frame. The expanded map keeps its normal refresh rate.
+
+On the first VR launch after upgrading from 0.5.0.11 or earlier, NOVR enables half-rate screens once, even if you previously turned them off. For smoother instrument video, turn off **View → Display → Performance → Half-rate screens**. NOVR remembers your choice on subsequent launches.
+
+The game handles volumetric clouds and both eye shadow passes. The tracked camera inherits the base camera's cloud marker.
 
 ### Startup Recovery
 

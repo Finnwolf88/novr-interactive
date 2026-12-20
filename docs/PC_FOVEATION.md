@@ -1,4 +1,4 @@
-# Windows eye-tracked rendering for NOVR 0.5.0.11
+# Windows eye-tracked rendering for NOVR 0.5.0.12
 
 ## First flight
 

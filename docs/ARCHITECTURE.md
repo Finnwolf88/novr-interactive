@@ -363,7 +363,7 @@ The preview requests OpenXR multipass. Run performance checks against the Unity 
   every camera, and each stacked camera otherwise resolves the multisampled
   depth buffer again for each eye.
 - Legacy `SharedEyeShadows` is excluded from this build. Unity controls both shadow passes.
-- [`CockpitScreenCadence`](../NOVR/Rendering/CockpitScreenCadence.cs) is opt-in. It alternates the cockpit tactical screen and target camera across frames.
+- [`CockpitScreenCadence`](../NOVR/Rendering/CockpitScreenCadence.cs) alternates the tactical screen and target camera by default in VR cockpit view. The target camera and its UI render together. The expanded map bypasses this limit. Version 0.5.0.11 wrote the old default to disk even on untouched profiles. [`ModConfiguration`](../NOVR/ModConfiguration.cs) enables half rate once and records the upgrade on both new and existing profiles so subsequent opt-outs persist.
 - `HUDUnitMarkerViewPositionPatch` runs for every unit marker on every frame. It
   reads private fields through field-reference delegates and captures both
   camera poses once per `CombatHUD.UpdateMarkers` call
