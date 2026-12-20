@@ -1,4 +1,4 @@
-# NOVR Interactive 0.5.0.13 test build · Nuclear Option 0.35
+# NOVR Interactive 0.5.0.13 · Nuclear Option 0.35
 
 An experimental OpenXR VR mod for [Nuclear Option](https://store.steampowered.com/app/2168680/Nuclear_Option/) featuring virtual HOTAS flight controls, articulated pilot hands, native VR menus, customizable cockpit and wrist HUD widgets, and configurable Steam Frame / Quest Touch controller bindings.
 
@@ -18,7 +18,7 @@ This build targets Nuclear Option **0.35**. The Windows x64 build uses OpenXR an
 
 The default VR HUD uses the game's LegacyCanvas and restores the previous choice on exit. To try the 0.35 physical HUD, select Physical 3D in the game and launch with `NOVR_PHYSICAL_HUD=1`. Verify both eyes on the ground first. Removing the launch option restores the default behavior.
 
-### Changes in 0.5.0.13 (testing)
+### Changes in 0.5.0.13
 
 - Some OpenXR runtimes provide a mesh that tells Unity which parts of each eye are visible. In 0.35 the game can turn black in flight when Unity tries to use a missing shader pass for that mesh. NOVR now uses the available fullscreen pass for affected views. The game still controls exposure and color grading.
 - On Windows and Proton with Direct3D 11, NOVR can recover a desktop window stuck on the splash screen. If Unity’s mirror shader is unavailable and the runtime provides no native copy, NOVR copies the existing left eye to the monitor. Set `NOVR_DESKTOP_MIRROR=0` to disable this fallback or `1` to force the copy in multipass VR.
@@ -126,13 +126,11 @@ Thanks to [Finnwolf88 for PR #8](https://github.com/SilentHeron/novr-interactive
 
 Close Nuclear Option and back up the game folder and settings. To keep the Steam installation vanilla, use a separate copy of the 0.35 Windows x64 game. On first launch NOVR may install its OpenXR files and restart the game once.
 
-For the **0.5.0.13 test build**, verify `NOVR-Interactive-0.5.0.13.zip` against its matching `.sha256` file and follow the manual installation instructions below using that ZIP. To roll back, repeat the procedure with the 0.5.0.12 ZIP.
-
-For the **published version**, choose one method from the [v0.5.0.12 release](https://github.com/SilentHeron/novr-interactive/releases/tag/v0.5.0.12).
+Choose one method from the [v0.5.0.13 release](https://github.com/SilentHeron/novr-interactive/releases/tag/v0.5.0.13).
 
 - **Windows x64** — Run `NOVR.Installer-Win.exe` and select the game folder that contains `NuclearOption.exe`.
 - **Linux with Proton** — Run `chmod +x NOVR.Installer-Linux` and then `./NOVR.Installer-Linux`. Select the Windows game installation. The [native Linux preview](docs/LINUX_PREVIEW.md) has separate setup instructions.
-- **Manual installation with BepInEx 5 x64** — Download `NOVR-Interactive-0.5.0.12.zip` and verify it against `NOVR-Interactive-0.5.0.12.zip.sha256`. Move earlier NOVR plugin and patcher folders outside the game directory. Keep `BepInEx/config`. Copy the ZIP’s `plugins` and `patchers` folders into the game’s `BepInEx` folder.
+- **Manual installation with BepInEx 5 x64** — Download `NOVR-Interactive-0.5.0.13.zip` and verify it against `NOVR-Interactive-0.5.0.13.zip.sha256`. Move earlier NOVR plugin and patcher folders outside the game directory. Keep `BepInEx/config`. Copy the ZIP’s `plugins` and `patchers` folders into the game’s `BepInEx` folder.
 
 1. Confirm that `BepInEx/plugins/NOVR/NOVR.dll` and `BepInEx/patchers/NOVR/NOVR.Patcher.dll` exist after installation.
 2. Start the PC OpenXR runtime with the headset connected. Launch the test copy using `-force-d3d11`. For Windows BepInEx under Proton use `WINEDLLOVERRIDES="winhttp=n,b"` in the test process environment. Keep the default game launch options unchanged.
