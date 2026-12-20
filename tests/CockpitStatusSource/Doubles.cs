@@ -236,6 +236,9 @@ namespace UnityEngine
     }
     public static class Mathf
     {
+        public const float Deg2Rad = MathF.PI / 180f;
+        public static float Sin(float value) => MathF.Sin(value);
+        public static float Clamp(float value, float min, float max) => Math.Clamp(value, min, max);
         public static int Clamp(int a, int min, int max) => Math.Clamp(a, min, max);
         public static int RoundToInt(float n) => (int)MathF.Round(n);
         public static float Min(float a, float b) => Math.Min(a, b);
@@ -349,7 +352,7 @@ namespace NOVR.VrUi.SpecialBehavior
 public static class PlayerSettings
 {
     public static int hudWeapons;
-    public static float hudTextSize;
+    public static float hudTextSize, hmdBearingAngle;
 }
 namespace NuclearOption.PhysicalHUD
 {

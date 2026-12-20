@@ -115,4 +115,5 @@ foreach (var cantDeg in new[] { 0f, 5f, 10f })
     }
 }
 
-Console.WriteLine($"VR zoom math checks passed: {checks} assertions.");
+PostProcessingChecks.Run(Check);
+Console.WriteLine($"VR zoom and post-processing checks passed: {checks} assertions.");

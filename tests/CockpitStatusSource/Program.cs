@@ -183,6 +183,7 @@ using (var f = new Fixture())
     Check(f.Panel == null, "A destroyed scene cannot orphan its old panel in the persistent rig");
 }
 LegacyIndicatorChecks.Run(Check);
+HelmetChecks.Run(Check);
 Console.WriteLine($"{count} native weapon panel and legacy indicator checks passed.");
 
 sealed class Fixture : IDisposable

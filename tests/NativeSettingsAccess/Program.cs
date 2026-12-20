@@ -65,6 +65,11 @@ foreach (var hudPresent in new[] { false, true })
         SceneSingleton<HUDOptions>.i = new HUDOptions();
     foreach (var mode in new[] { 2, 1, 0 })
     {
+        var savedTime = -1;
+        NativePlayerSettingsAccess.SetHudInt("HUDTime", mode, value => savedTime = value);
+        Order(hudPresent ? new[] { "write-int:HUDTime", "apply-player", "apply-hud" } : new[] { "write-int:HUDTime", "apply-player" });
+        Check(savedTime == mode && Equals(PlayerPrefs.Values["HUDTime"], mode), "HUD time round trips all three modes");
+        NativeCalls.Events.Clear();
         NativePlayerSettingsAccess.SetWeaponIndicator(mode);
         Order(hudPresent ? new[] { "write-int:HUDWeapons", "apply-player", "apply-hud" } : new[] { "write-int:HUDWeapons", "apply-player" });
         Check(PlayerSettings.hudWeapons == mode && Equals(PlayerPrefs.Values["HUDWeapons"], mode), "All three indicator positions round trip");

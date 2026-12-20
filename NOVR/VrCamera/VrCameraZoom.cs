@@ -107,7 +107,7 @@ internal sealed class VrCameraZoom : MonoBehaviour
         CurrentFactor = VrZoomMath.StepZoom(CurrentFactor, target, Time.unscaledDeltaTime);
     }
 
-    private static bool IsZoomedStackCamera(Camera camera)
+    private static bool IsTrackedStackCamera(Camera camera)
     {
         if (camera.targetTexture != null || camera.cameraType is not (CameraType.Game or CameraType.VR))
             return false;
@@ -216,7 +216,7 @@ internal sealed class VrCameraZoom : MonoBehaviour
     }
 
     [HarmonyPatch(typeof(XRDisplaySubsystem.XRRenderPass), nameof(XRDisplaySubsystem.XRRenderPass.GetRenderParameter))]
-    private static class RenderParameterZoomPatch
+    private static class RenderParameterPatch
     {
         [HarmonyPostfix]
         private static void Postfix(
@@ -225,9 +225,12 @@ internal sealed class VrCameraZoom : MonoBehaviour
             int renderParameterIndex,
             ref XRDisplaySubsystem.XRRenderParameter renderParameter)
         {
-            if (_readingTwinEye || !XRSettings.enabled || camera == null || !IsZoomedStackCamera(camera))
+            if (_readingTwinEye || !XRSettings.enabled || camera == null || !IsTrackedStackCamera(camera))
                 return;
 
+#if NOVR_UNITY6
+            XrPostProcessing.PrepareEye(ref renderParameter);
+#endif
             if (camera == APIBus.MainCamera)
             {
                 var eye = __instance.GetRenderParameterCount() > 1 ? renderParameterIndex : __instance.renderPassIndex;
@@ -268,7 +271,7 @@ internal sealed class VrCameraZoom : MonoBehaviour
         private static void Postfix(Camera camera, ref ScriptableCullingParameters scriptableCullingParameters)
         {
             var zoom = CurrentFactor;
-            if (zoom <= 1.001f || !XRSettings.enabled || camera == null || !IsZoomedStackCamera(camera))
+            if (zoom <= 1.001f || !XRSettings.enabled || camera == null || !IsTrackedStackCamera(camera))
                 return;
 
             var stereoProj = scriptableCullingParameters.stereoProjectionMatrix;

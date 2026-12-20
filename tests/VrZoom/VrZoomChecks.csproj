@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
+  <PropertyGroup><DefineConstants>$(DefineConstants);NOVR_UNITY6</DefineConstants></PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../NOVR/VrCamera/XrPostProcessing.cs" Link="XrPostProcessing.cs" />
     <Compile Include="../../NOVR/VrCamera/VrZoomMath.cs" Link="VrZoomMath.cs" />
   </ItemGroup>
 </Project>
