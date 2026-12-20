@@ -16,6 +16,17 @@ MethodInfo MethodOf(Type type, string name) =>
 
 CloudChecks.Run(Check);
 
+// ---------------------------------------------------------------- LightTargetCameraSize
+Check(LightTargetCameraSize.Scaled(1024, 1024, .5f) == (512, 512), "Half resolution halves each side");
+Check(LightTargetCameraSize.Scaled(1280, 720, .5f) == (640, 360), "The light target camera keeps the screen's aspect");
+Check(LightTargetCameraSize.Scaled(1024, 768, 1f) == (1024, 768), "A share of 1 keeps the screen's size");
+Check(LightTargetCameraSize.Scaled(1024, 768, .9995f) == (1024, 768), "A share that rounds to 1 keeps the screen's size");
+Check(LightTargetCameraSize.Scaled(1024, 1024, .1f) == (256, 256), "The share never drops below a quarter");
+Check(LightTargetCameraSize.Scaled(256, 256, .25f) == (128, 128), "A small screen keeps at least 128 pixels a side");
+Check(LightTargetCameraSize.Scaled(100, 80, .5f) == (100, 80), "A screen already below the minimum keeps its size");
+Check(LightTargetCameraSize.Scaled(0, 0, .5f) == (0, 0), "An unsized texture is left alone");
+Check(LightTargetCameraSize.Scaled(800, 600, float.NaN) == (800, 600), "An invalid share keeps the screen's size");
+
 // ---------------------------------------------------------------- CockpitScreenCadence
 var cadenceType = typeof(CockpitScreenCadence);
 var orderAttr = cadenceType.GetCustomAttribute<DefaultExecutionOrderAttribute>();

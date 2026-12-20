@@ -23,6 +23,7 @@ internal static class TargetCamStereoFix
         MakeInstrumentCamera(cam);
         MakeInstrumentCamera(uiCam);
         Rendering.CockpitScreenCadence.TrackTarget(cam, uiCam);
+        Rendering.LightTargetCamera.Track(cam);
     }
 
     private static void MakeInstrumentCamera(Camera? camera)

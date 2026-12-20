@@ -40,7 +40,8 @@ public class ModConfiguration
     public readonly ConfigEntry<float> VrZoomMagnification;
     public readonly ConfigEntry<bool> HideDistantCloudsInVr;
     public readonly ConfigEntry<bool> VrGameAntialiasing;
-    internal readonly ConfigEntry<bool> ShareEyeShadows, HalfRateCockpitScreens;
+    internal readonly ConfigEntry<bool> ShareEyeShadows, HalfRateCockpitScreens, LightTargetCamera;
+    internal readonly ConfigEntry<float> TargetCameraResolution, TargetCameraDetail;
 
     public ModConfiguration(ConfigFile config)
     {
@@ -86,6 +87,12 @@ public class ModConfiguration
             HalfRateCockpitScreens.Value = true;
             halfRateDefaultApplied.Value = true;
         }
+        LightTargetCamera = config.Bind("VR Performance", "Light Target Camera (0.35)", true,
+            "In VR, draw the targeting camera (cockpit screen and the 3D HUD target window) with less work: lower resolution, no shadows or anti-aliasing and simpler distant detail. It only runs while a target is selected.");
+        TargetCameraResolution = config.Bind("VR Performance", "Target Camera Resolution (0.35)", .5f,
+            new ConfigDescription("Resolution of the light target camera as a share of the screen's own size. 1 keeps it.", new AcceptableValueRange<float>(.25f, 1f)));
+        TargetCameraDetail = config.Bind("VR Performance", "Target Camera Detail (0.35)", .5f,
+            new ConfigDescription("Level-of-detail bias of the light target camera as a share of the game's. Its 10 degree view otherwise keeps the most detailed models out to the horizon. 1 keeps it.", new AcceptableValueRange<float>(.25f, 1f)));
         TargetCue = config.Bind("VR HUD", "Target Aim Cue", global::NOVR.MotionControls.TargetCueMode.Context,
             "Context shows the look-direction cue only near a selectable target that is not already in your target list. Pressing Select over empty space does not show it. Always keeps it visible during cockpit flight; Off hides it. Brightness follows the HUD instruments. Target diamonds and weapon sights are unchanged.");
         LookCue = new MotionControls.GazeCueSettings(config);

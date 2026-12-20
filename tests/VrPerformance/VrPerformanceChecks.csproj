@@ -3,6 +3,7 @@
   <ItemGroup>
     <Compile Include="../../NOVR/Rendering/CockpitScreenCadence.cs" Link="CockpitScreenCadence.cs" />
     <Compile Include="../../NOVR/Rendering/CloudRenderScale.cs" Link="CloudRenderScale.cs" />
+    <Compile Include="../../NOVR/Rendering/LightTargetCameraSize.cs" Link="LightTargetCameraSize.cs" />
     <Compile Include="../../NOVR/Rendering/SharedEyeShadows.cs" Link="SharedEyeShadows.cs" />
   </ItemGroup>
 </Project>
