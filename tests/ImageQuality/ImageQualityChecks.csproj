@@ -3,6 +3,7 @@
   <ItemGroup>
     <Compile Include="../../NOVR/Rendering/RestingVignette.cs" Link="RestingVignette.cs" />
     <Compile Include="../../NOVR/Rendering/MirrorCrop.cs" Link="MirrorCrop.cs" />
+    <Compile Include="../../NOVR/Rendering/DesktopMirror.cs" Link="DesktopMirror.cs" />
     <Compile Include="../../NOVR/Rendering/CockpitScreenFilter.cs" Link="CockpitScreenFilter.cs" />
     <Compile Include="../../NOVR/Rendering/VrImageQuality.cs" Link="VrImageQuality.cs" />
     <Compile Include="../../NOVR/VrUi/Map/TerrainDetail.cs" Link="TerrainDetail.cs" />

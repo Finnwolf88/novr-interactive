@@ -22,6 +22,7 @@ Near((1f - my) * .5f, .78125f, "Start at the lower edge of the centered landscap
 MirrorCrop.TryGetScale(2240, 2520, 1080, 1920, out mx, out my);
 Near(mx, (1080f / 1920) / (2240f / 2520), "Crop the sides in portrait");
 Near(my, -1, "Invert the full height in portrait");
+DesktopMirrorChecks.Run(Check);
 
 // ---------------------------------------------------------------- resting vignette
 Near(RestingVignette.Remap(.4f), 0, "The game's resting value maps to no darkening");

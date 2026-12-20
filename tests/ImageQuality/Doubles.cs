@@ -24,18 +24,22 @@ namespace UnityEngine
     }
     public class MonoBehaviour : Component
     {
+        public bool enabled = true;
     }
     public static class Debug
     {
         public static readonly List<string> Warnings = new();
+        public static void Log(object message) { }
         public static void LogWarning(object message) => Warnings.Add(message.ToString()!);
     }
     public static class Time
     {
         public static float unscaledTime;
+        public static int frameCount;
     }
     public static class Application
     {
+        public static RuntimePlatform platform;
         private static int _targetFrameRate = -1;
         public static int Writes;
         public static bool SimulatePatch;
@@ -70,6 +74,7 @@ namespace UnityEngine
     }
     public static class SystemInfo
     {
+        public static Rendering.GraphicsDeviceType graphicsDeviceType;
         public static bool PackedFloatTargets = true;
         public static bool FloatTargets = true;
         public static bool IsFormatSupported(Experimental.Rendering.GraphicsFormat format, Experimental.Rendering.GraphicsFormatUsage usage) =>
@@ -161,6 +166,7 @@ namespace UnityEngine
     }
     public sealed class RenderTexture : Texture
     {
+        public Rendering.TextureDimension dimension = Rendering.TextureDimension.Tex2D;
         public static RenderTexture? active;
         public static int Temporaries;
         public static RenderTexture GetTemporary(RenderTextureDescriptor descriptor)
@@ -264,6 +270,7 @@ namespace UnityEngine
     }
     public sealed class Camera : Component
     {
+        public static Camera? main;
         public RenderTexture? targetTexture;
         public int Projections;
         // A pinhole at the origin looking along +z: this many pixels per metre at one metre.
