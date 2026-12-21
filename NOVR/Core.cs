@@ -59,6 +59,7 @@ public class Core : MonoBehaviour
         gameObject.AddComponent<MotionControls.CockpitLayout>();
         gameObject.AddComponent<MotionControls.MotionFlightController>();
         gameObject.AddComponent<MotionControls.HelmetNightVision>();
+        gameObject.AddComponent<Rendering.MonocularNightVision>();
         gameObject.AddComponent<MotionControls.PilotHandVisuals>();
         gameObject.AddComponent<MotionControls.PilotHandUiDepth>();
         gameObject.AddComponent<MotionControls.FlightControlUiDepth>();

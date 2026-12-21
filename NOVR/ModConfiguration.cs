@@ -41,6 +41,8 @@ public class ModConfiguration
     public readonly ConfigEntry<bool> HideDistantCloudsInVr;
     public readonly ConfigEntry<bool> VrGameAntialiasing;
     internal readonly ConfigEntry<bool> ShareEyeShadows, HalfRateCockpitScreens;
+    internal readonly ConfigEntry<bool> OneEyeNightVisionHelicopters, OneEyeNightVisionPlanes;
+    internal readonly ConfigEntry<Rendering.NightVisionEye> NightVisionEye;
 
     public ModConfiguration(ConfigFile config)
     {
@@ -86,6 +88,12 @@ public class ModConfiguration
             HalfRateCockpitScreens.Value = true;
             halfRateDefaultApplied.Value = true;
         }
+        OneEyeNightVisionHelicopters = config.Bind("VR Night Vision", "One-Eye Night Vision in Helicopters", true,
+            "In the cockpit of a helicopter, show the game's night vision to one eye only, like an attack helicopter's helmet monocle. The other eye keeps the normal view. Turn off to see night vision in both eyes.");
+        OneEyeNightVisionPlanes = config.Bind("VR Night Vision", "One-Eye Night Vision in Planes", false,
+            "The same one-eye night vision in fixed-wing aircraft.");
+        NightVisionEye = config.Bind("VR Night Vision", "Night Vision Eye", Rendering.NightVisionEye.Right,
+            "The eye that sees night vision when it is shown to one eye. Attack helicopter helmets use the right eye.");
         TargetCue = config.Bind("VR HUD", "Target Aim Cue", global::NOVR.MotionControls.TargetCueMode.Context,
             "Context shows the look-direction cue only near a selectable target that is not already in your target list. Pressing Select over empty space does not show it. Always keeps it visible during cockpit flight; Off hides it. Brightness follows the HUD instruments. Target diamonds and weapon sights are unchanged.");
         LookCue = new MotionControls.GazeCueSettings(config);

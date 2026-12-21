@@ -54,6 +54,9 @@ Check(first.ImageQuality.DitherGradients.Value && first.ImageQuality.RemoveResti
 Check(firstFile.BoundKeys.Count(key => key is "Dither Gradients" or "Remove Resting Vignette" or "Filter Cockpit Screens" or "Smooth Cockpit Map") == 4,
     "Each image option is its own setting.");
 Check(first.HalfRateCockpitScreens.Value, "New configurations alternate tactical and target screen updates by default.");
+Check(first.OneEyeNightVisionHelicopters.Value, "Helicopters show night vision to one eye by default.");
+Check(!first.OneEyeNightVisionPlanes.Value, "Planes keep night vision in both eyes unless the pilot opts in.");
+Check(first.NightVisionEye.Value == NOVR.Rendering.NightVisionEye.Right, "One-eye night vision uses the right eye by default, like an attack helicopter helmet.");
 Check(!first.ShareEyeShadows.Value && !first.HideDistantCloudsInVr.Value,
     "New settings preserve native shadows and weather.");
 Check(firstFile.BoundKeys.Count(key => key is "Share Shadows Between Eyes" or "Half-Rate Cockpit Screens (0.35)") == 2,
