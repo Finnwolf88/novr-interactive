@@ -54,6 +54,7 @@ Check(first.ImageQuality.DitherGradients.Value && first.ImageQuality.RemoveResti
 Check(firstFile.BoundKeys.Count(key => key is "Dither Gradients" or "Remove Resting Vignette" or "Filter Cockpit Screens" or "Smooth Cockpit Map") == 4,
     "Each image option is its own setting.");
 Check(first.HalfRateCockpitScreens.Value, "New configurations alternate tactical and target screen updates by default.");
+Check(first.LightTargetCamera.Value && first.TargetCameraInterval.Value == 3 && first.TargetCameraClouds.Value, "The light target camera is on, draws one frame in three and keeps clouds by default.");
 Check(!first.ShareEyeShadows.Value && !first.HideDistantCloudsInVr.Value,
     "New settings preserve native shadows and weather.");
 Check(firstFile.BoundKeys.Count(key => key is "Share Shadows Between Eyes" or "Half-Rate Cockpit Screens (0.35)") == 2,

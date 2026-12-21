@@ -47,6 +47,10 @@ internal sealed class CockpitScreenCadence : MonoBehaviour
         else
             ModConfiguration.Instance.HalfRateCockpitScreens.Value = enabled;
     }
+    // With half-rate on, the target camera draws one frame in this many (2 to 4). The tactical
+    // screen keeps every other frame.
+    internal static int TargetInterval => System.Math.Min(System.Math.Max(ModConfiguration.Current?.TargetCameraInterval.Value ?? 2, 2), 4);
+
     // True while half-rate suppression is actively skipping cockpit screen frames.
     internal static bool Active => Time.frameCount - _lastSkippedFrame < 10;
 
@@ -224,7 +228,8 @@ internal sealed class CockpitScreenCadence : MonoBehaviour
                 continue;
             }
 
-            if ((frame & 1) != entry.Phase)
+            var interval = entry.Phase == 0 ? 2 : TargetInterval;
+            if (frame % interval != entry.Phase % interval)
             {
                 _lastSkippedFrame = frame;
                 if (_measuring)

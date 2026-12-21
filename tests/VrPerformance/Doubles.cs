@@ -259,11 +259,18 @@ namespace NOVR
         internal Setting(bool value) => Value = value;
     }
 
+    internal sealed class IntSetting
+    {
+        internal int Value;
+        internal IntSetting(int value) => Value = value;
+    }
+
     internal sealed class ModConfiguration
     {
         internal static ModConfiguration? Current;
         internal static ModConfiguration Instance => Current ?? throw new InvalidOperationException("uninitialized");
         internal readonly Setting ShareEyeShadows = new(true);
         internal readonly Setting HalfRateCockpitScreens = new(true);
+        internal readonly IntSetting TargetCameraInterval = new(2);
     }
 }

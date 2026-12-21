@@ -1,3 +1,4 @@
+using NuclearOption.Effects.VolumetricClouds;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -19,6 +20,7 @@ internal static class LightTargetCamera
     {
         internal readonly Camera Camera;
         internal RenderTexture? Small;
+        internal bool CloudsRemoved;
 
         internal Tracked(Camera camera) => Camera = camera;
     }
@@ -76,13 +78,22 @@ internal static class LightTargetCamera
 
     private static void Begin(ScriptableRenderContext context, Camera camera)
     {
-        if (_drawing != null || !Enabled || !XRSettings.enabled)
+        if (_drawing != null)
             return;
         var tracked = Find(camera);
+        if (tracked == null)
+            return;
+        if (!Enabled || !XRSettings.enabled)
+        {
+            // Hand back clouds removed while the light camera was on.
+            SyncClouds(tracked, camera, true);
+            return;
+        }
         var screen = camera.targetTexture;
-        if (tracked == null || screen == null || !camera.TryGetComponent(out UniversalAdditionalCameraData data))
+        if (screen == null || !camera.TryGetComponent(out UniversalAdditionalCameraData data))
             return;
         var config = ModConfiguration.Instance;
+        SyncClouds(tracked, camera, config.TargetCameraClouds.Value);
         var scale = config.TargetCameraResolution.Value;
         var (width, height) = LightTargetCameraSize.Scaled(screen.width, screen.height, scale);
         if (width < screen.width)
@@ -128,7 +139,27 @@ internal static class LightTargetCamera
             Debug.Log("[NOVR] Light target camera in VR: '" + camera.name + "' " + screen.width + "x" + screen.height + " (msaa " + screen.antiAliasing +
                       ") drawn at " + width + "x" + height + ", shadows were " + _shadows + ", anti-aliasing was " + _antialiasing +
                       ", lod bias " + _lodBias + " -> " + QualitySettings.lodBias + ", post " + data.renderPostProcessing +
-                      ", stack " + data.cameraStack.Count + ", far " + camera.farClipPlane + ".");
+                      ", stack " + data.cameraStack.Count + ", far " + camera.farClipPlane +
+                      ", clouds " + (tracked.CloudsRemoved ? "off" : camera.TryGetComponent(out VolumetricCloudCamera _) ? "on" : "none") + ".");
+        }
+    }
+
+    // The game's cloud feature draws only for cameras that carry this marker component.
+    private static void SyncClouds(Tracked tracked, Camera camera, bool wanted)
+    {
+        if (!wanted)
+        {
+            if (camera.TryGetComponent(out VolumetricCloudCamera marker))
+            {
+                Object.DestroyImmediate(marker);
+                tracked.CloudsRemoved = true;
+            }
+        }
+        else if (tracked.CloudsRemoved)
+        {
+            tracked.CloudsRemoved = false;
+            if (!camera.TryGetComponent(out VolumetricCloudCamera _))
+                camera.gameObject.AddComponent<VolumetricCloudCamera>();
         }
     }
 

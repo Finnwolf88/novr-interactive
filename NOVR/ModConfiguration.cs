@@ -42,6 +42,8 @@ public class ModConfiguration
     public readonly ConfigEntry<bool> VrGameAntialiasing;
     internal readonly ConfigEntry<bool> ShareEyeShadows, HalfRateCockpitScreens, LightTargetCamera;
     internal readonly ConfigEntry<float> TargetCameraResolution, TargetCameraDetail;
+    internal readonly ConfigEntry<int> TargetCameraInterval;
+    internal readonly ConfigEntry<bool> TargetCameraClouds;
 
     public ModConfiguration(ConfigFile config)
     {
@@ -93,6 +95,10 @@ public class ModConfiguration
             new ConfigDescription("Resolution of the light target camera as a share of the screen's own size. 1 keeps it.", new AcceptableValueRange<float>(.25f, 1f)));
         TargetCameraDetail = config.Bind("VR Performance", "Target Camera Detail (0.35)", .5f,
             new ConfigDescription("Level-of-detail bias of the light target camera as a share of the game's. Its 10 degree view otherwise keeps the most detailed models out to the horizon. 1 keeps it.", new AcceptableValueRange<float>(.25f, 1f)));
+        TargetCameraInterval = config.Bind("VR Performance", "Target Camera Update Interval (0.35)", 3,
+            new ConfigDescription("With half-rate cockpit screens on, the target camera draws one frame in this many. 2 is half rate, 3 a third, 4 a quarter. The tactical screen keeps every other frame.", new AcceptableValueRange<int>(2, 4)));
+        TargetCameraClouds = config.Bind("VR Performance", "Target Camera Clouds (0.35)", true,
+            "Draw volumetric clouds in the light target camera. Turning this off saves work but lets the target view see through clouds.");
         TargetCue = config.Bind("VR HUD", "Target Aim Cue", global::NOVR.MotionControls.TargetCueMode.Context,
             "Context shows the look-direction cue only near a selectable target that is not already in your target list. Pressing Select over empty space does not show it. Always keeps it visible during cockpit flight; Off hides it. Brightness follows the HUD instruments. Target diamonds and weapon sights are unchanged.");
         LookCue = new MotionControls.GazeCueSettings(config);

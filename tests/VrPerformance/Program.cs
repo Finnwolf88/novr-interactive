@@ -198,6 +198,27 @@ Time.frameCount = 26; // next even frame skips TargetCam again
 Application.BeforeRender();
 Check(!targetCam.enabled && !targetUiCam.enabled,
     "Subsequent off-phase frame after warm-up suppresses TargetCam + TargetUICam");
+
+// A longer target camera interval: one frame in three, the tactical screen still every other.
+RenderPipelineManager.EndContext();
+ModConfiguration.Current!.TargetCameraInterval.Value = 3;
+Check(CockpitScreenCadence.TargetInterval == 3, "The target camera interval follows its setting");
+void Frame(int frame) { RenderPipelineManager.EndContext(); Time.frameCount = frame; Application.BeforeRender(); }
+Frame(28);
+Check(tacCam.enabled && targetCam.enabled && targetUiCam.enabled, "Frame 28 (28 % 3 == 1) draws the target camera and the tactical screen");
+Frame(29);
+Check(!tacCam.enabled && !targetCam.enabled && !targetUiCam.enabled, "Frame 29 skips both screens at a third rate");
+Frame(30);
+Check(tacCam.enabled && !targetCam.enabled && !targetUiCam.enabled, "Frame 30 draws only the tactical screen");
+Frame(31);
+Check(!tacCam.enabled && targetCam.enabled && targetUiCam.enabled, "Frame 31 draws the target camera again, three frames later");
+ModConfiguration.Current.TargetCameraInterval.Value = 9;
+Check(CockpitScreenCadence.TargetInterval == 4, "The interval never exceeds a quarter rate");
+ModConfiguration.Current.TargetCameraInterval.Value = 1;
+Check(CockpitScreenCadence.TargetInterval == 2, "The interval never drops below half rate");
+ModConfiguration.Current.TargetCameraInterval.Value = 2;
+RenderPipelineManager.EndContext();
+Frame(26); // back to half rate, last skip on frame 26 as the checks below expect
 RenderPipelineManager.EndContext();
 targetCam.targetTexture = new RenderTexture();
 Time.frameCount = 28;

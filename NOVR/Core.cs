@@ -87,6 +87,7 @@ public class Core : MonoBehaviour
         Rendering.CockpitBenchmark.AttachIfRequested(gameObject);
 #endif
         gameObject.AddComponent<Rendering.CockpitScreenCadence>();
+        gameObject.AddComponent<Rendering.TargetingTiming>();
         Rendering.DesktopMirror.Attach(gameObject, Environment.GetEnvironmentVariable("NOVR_DESKTOP_MIRROR"));
         gameObject.AddComponent<VrUi.WristMenu>();
         Compatibility.ThirdPartyModBridges.Install();
