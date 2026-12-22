@@ -6,17 +6,19 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace NOVR.Rendering;
 
-// Writes one log line per target selection (up to a dozen a session) comparing the frame time
-// just before the target camera came on with the frame time while it runs, plus the CPU time
+// Writes log lines per target selection (up to a dozen a session) comparing the frame time
+// just before a target was selected with the frame time while it stays selected, plus the CPU time
 // URP spends submitting the target camera and its interface camera. A rise much larger than
 // the two cameras' times points at something else that changes with a target, such as the HUD.
+// Stalls (frames over two and a half times the usual) and garbage collections are counted on
+// both sides: a flicker every few seconds with a target selected shows up there.
 internal sealed class TargetingTiming : MonoBehaviour
 {
-    private const float BeforeSeconds = 3f, SettleSeconds = 1f, MeasureSeconds = 4f, MinimumBefore = 1f;
+    private const float BeforeSeconds = 3f, SettleSeconds = 1f, MeasureSeconds = 6f, MinimumBefore = 1f;
     private const int MaximumReports = 12;
 
     private static Camera? _camera, _interface;
-    private readonly Queue<(float Time, float Delta)> _before = new();
+    private readonly Queue<(float Time, float Delta, int Collections)> _before = new();
     private bool _wasActive, _hooked;
     private int _reports;
     private float _settleUntil = -1f, _measureUntil = -1f, _beforeMs;
@@ -24,6 +26,9 @@ internal sealed class TargetingTiming : MonoBehaviour
     private int _frames;
     private long _cameraTicks, _interfaceTicks, _cameraStart, _interfaceStart;
     private int _cameraRenders, _interfaceRenders;
+    private int _beforeStalls, _stalls, _collectionsAtStart;
+    private float _beforeSeconds, _beforeLongest, _longest;
+    private int _beforeCollections;
 
     internal static void Track(Camera? camera, Camera? interfaceCamera)
     {
@@ -39,8 +44,10 @@ internal sealed class TargetingTiming : MonoBehaviour
     {
         var now = Time.unscaledTime;
         var delta = Time.unscaledDeltaTime;
-        var camera = _camera;
-        var active = camera != null && camera.enabled && camera.gameObject.activeInHierarchy;
+        // A target selection, not the target camera: some aircraft have no target camera at all.
+        var hud = SceneSingleton<CombatHUD>.i;
+        var targets = hud != null ? hud.GetTargetList() : null;
+        var active = targets != null && targets.Count > 0;
         if (active != _wasActive)
         {
             _wasActive = active;
@@ -52,7 +59,7 @@ internal sealed class TargetingTiming : MonoBehaviour
         }
         if (!active)
         {
-            _before.Enqueue((now, delta));
+            _before.Enqueue((now, delta, System.GC.CollectionCount(0)));
             while (_before.Count > 0 && now - _before.Peek().Time > BeforeSeconds)
                 _before.Dequeue();
             return;
@@ -61,6 +68,7 @@ internal sealed class TargetingTiming : MonoBehaviour
         {
             _settleUntil = -1f;
             _measureUntil = now + MeasureSeconds;
+            _collectionsAtStart = System.GC.CollectionCount(0);
             Hook();
             return;
         }
@@ -68,6 +76,10 @@ internal sealed class TargetingTiming : MonoBehaviour
             return;
         _frameSeconds += delta;
         _frames++;
+        if (delta > _longest)
+            _longest = delta;
+        if (delta * 1000f > _beforeMs * 2.5f)
+            _stalls++;
         if (now >= _measureUntil)
             Report();
     }
@@ -85,6 +97,22 @@ internal sealed class TargetingTiming : MonoBehaviour
         foreach (var sample in _before)
             sum += sample.Delta;
         _beforeMs = (float)(sum * 1000.0 / _before.Count);
+        _beforeStalls = 0;
+        _beforeLongest = 0f;
+        int? firstCollections = null, lastCollections = null;
+        foreach (var sample in _before)
+        {
+            if (sample.Delta * 1000f > _beforeMs * 2.5f)
+                _beforeStalls++;
+            if (sample.Delta > _beforeLongest)
+                _beforeLongest = sample.Delta;
+            firstCollections ??= sample.Collections;
+            lastCollections = sample.Collections;
+        }
+        _beforeCollections = (lastCollections ?? 0) - (firstCollections ?? 0);
+        _beforeSeconds = (float)sum;
+        _stalls = 0;
+        _longest = 0f;
         _before.Clear();
         _frameSeconds = 0;
         _frames = _cameraRenders = _interfaceRenders = 0;
@@ -109,6 +137,11 @@ internal sealed class TargetingTiming : MonoBehaviour
             return;
         _reports++;
         var withMs = (float)(_frameSeconds * 1000.0 / _frames);
+        var collections = System.GC.CollectionCount(0) - _collectionsAtStart;
+        var seconds = (float)_frameSeconds;
+        Debug.Log("[NOVR] Targeting stalls: " + _stalls + " in " + seconds.ToString("F1") + " s with a target (longest " + (_longest * 1000f).ToString("F0") +
+                  " ms, " + collections + " garbage collections) vs " + _beforeStalls + " in " + _beforeSeconds.ToString("F1") + " s before (longest " +
+                  (_beforeLongest * 1000f).ToString("F0") + " ms, " + _beforeCollections + " garbage collections).");
         var config = ModConfiguration.Current;
         var light = config != null && config.LightTargetCamera.Value;
         Debug.Log("[NOVR] Targeting timing: frame " + withMs.ToString("F1") + " ms with a target vs " + _beforeMs.ToString("F1") +
