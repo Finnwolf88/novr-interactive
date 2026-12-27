@@ -99,6 +99,8 @@ namespace UnityEngine
     public sealed class RenderTexture : Object
     {
         private bool _created = true;
+        public static RenderTexture? active;
+        internal int Clears;
         public bool IsCreated() => _created;
         public void SetCreated(bool created) => _created = created;
     }
@@ -106,6 +108,16 @@ namespace UnityEngine
     public sealed class Camera : Behaviour
     {
         public RenderTexture? targetTexture;
+    }
+
+    public static class GL
+    {
+        public static void Clear(bool clearDepth, bool clearColor, Color color)
+        {
+            if (RenderTexture.active is null)
+                throw new InvalidOperationException("cleared the back buffer");
+            RenderTexture.active.Clears++;
+        }
     }
 
     public static class Time
@@ -272,5 +284,6 @@ namespace NOVR
         internal readonly Setting ShareEyeShadows = new(true);
         internal readonly Setting HalfRateCockpitScreens = new(true);
         internal readonly IntSetting TargetCameraInterval = new(2);
+        internal readonly Setting TargetCamera = new(true);
     }
 }

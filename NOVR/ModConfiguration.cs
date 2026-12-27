@@ -43,7 +43,7 @@ public class ModConfiguration
     internal readonly ConfigEntry<bool> ShareEyeShadows, HalfRateCockpitScreens, LightTargetCamera;
     internal readonly ConfigEntry<float> TargetCameraResolution, TargetCameraDetail;
     internal readonly ConfigEntry<int> TargetCameraInterval;
-    internal readonly ConfigEntry<bool> TargetCameraClouds;
+    internal readonly ConfigEntry<bool> TargetCameraClouds, TargetCamera;
 
     public ModConfiguration(ConfigFile config)
     {
@@ -99,6 +99,8 @@ public class ModConfiguration
             new ConfigDescription("With half-rate cockpit screens on, the target camera draws one frame in this many. 2 is half rate, 3 a third, 4 a quarter. The tactical screen keeps every other frame.", new AcceptableValueRange<int>(2, 4)));
         TargetCameraClouds = config.Bind("VR Performance", "Target Camera Clouds (0.35)", true,
             "Draw volumetric clouds in the light target camera. Turning this off saves work but lets the target view see through clouds.");
+        TargetCamera = config.Bind("VR Performance", "Target Camera (0.35)", true,
+            "Draw the targeting and landing camera in VR. Off saves all of its work: its cockpit screen and the 3D HUD target window stay blank, readouts included. Selecting and locking targets is unchanged.");
         TargetCue = config.Bind("VR HUD", "Target Aim Cue", global::NOVR.MotionControls.TargetCueMode.Context,
             "Context shows the look-direction cue only near a selectable target that is not already in your target list. Pressing Select over empty space does not show it. Always keeps it visible during cockpit flight; Off hides it. Brightness follows the HUD instruments. Target diamonds and weapon sights are unchanged.");
         LookCue = new MotionControls.GazeCueSettings(config);

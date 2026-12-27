@@ -9,7 +9,7 @@ namespace NOVR.VrUi;
 
 internal sealed partial class WristMenu
 {
-    private GameObject? _foveationPage;
+    private GameObject? _foveationPage, _targetCameraPage;
 
     private GameObject BuildHomePage()
     {
@@ -68,6 +68,30 @@ internal sealed partial class WristMenu
 #endif
         Setting(parent, "Half-rate screens", () => Rendering.CockpitScreenCadence.Enabled,
             Rendering.CockpitScreenCadence.SetEnabled, 1, -121);
+        _targetCameraPage = BuildTargetCameraPage();
+        ActionButton(parent, "Target camera  ›", 0, -166, () => ShowPage(_targetCameraPage));
+    }
+
+    private GameObject BuildTargetCameraPage()
+    {
+        var page = Page("TARGET CAMERA");
+        var parent = page.transform;
+        var config = ModConfiguration.Instance;
+        Section(parent, "Targeting and landing screen", 214);
+        Setting(parent, "Target camera", config.TargetCamera, 0, 168);
+        Setting(parent, "Half-rate screens", () => Rendering.CockpitScreenCadence.Enabled,
+            Rendering.CockpitScreenCadence.SetEnabled, 1, 168);
+        Setting(parent, "Resolution", config.TargetCameraResolution, 94, Percent, .05f);
+        Choice(parent, "Update rate", new[] { "1/2 of frames", "1/3 of frames", "1/4 of frames" },
+            () => Rendering.CockpitScreenCadence.TargetInterval - 2, value => config.TargetCameraInterval.Value = value + 2, 17);
+        var status = ViewMenuControls.Text(parent, _font!, "", new Vector2(0, -62), new Vector2(608, 52), 18);
+        status.color = ViewMenuControls.Mint;
+        _liveLabels.Add((status, () =>
+            !config.TargetCamera.Value ? "Off. The target and landing screens stay blank in VR." :
+            !config.LightTargetCamera.Value ? "Resolution has no effect: Light Target Camera is off in the settings file." :
+            !Rendering.CockpitScreenCadence.Enabled ? "Half-rate screens is off, so the camera draws every frame." : ""));
+        Note(parent, "The camera only runs while a target is selected or the\nlanding view is up. Turning it off also hides the text on\nits screen. Selecting and locking targets still works.", -140, 84);
+        return page;
     }
 
     private void BuildFeedbackPage()

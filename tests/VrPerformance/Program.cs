@@ -218,6 +218,38 @@ ModConfiguration.Current.TargetCameraInterval.Value = 1;
 Check(CockpitScreenCadence.TargetInterval == 2, "The interval never drops below half rate");
 ModConfiguration.Current.TargetCameraInterval.Value = 2;
 RenderPipelineManager.EndContext();
+
+// The target camera switched off: never drawn, whatever the frame, half-rate or view.
+var offScreen = targetCam.targetTexture!;
+ModConfiguration.Current.TargetCamera.Value = false;
+Frame(33);
+Check(!targetCam.enabled && !targetUiCam.enabled && offScreen.Clears == 1, "Off skips the target camera on its own frame and blanks its screen");
+RenderPipelineManager.EndContext();
+Check(targetCam.enabled && targetUiCam.enabled, "Game scripts still see the target camera on after rendering");
+Frame(34);
+Check(tacCam.enabled && !targetCam.enabled && offScreen.Clears == 1, "Off leaves the tactical screen alone and blanks the target screen only once");
+ModConfiguration.Current.HalfRateCockpitScreens.Value = false;
+CameraStateManager.cameraMode = CameraMode.orbit;
+Frame(35);
+Check(tacCam.enabled && !targetCam.enabled && !targetUiCam.enabled, "Off holds with half-rate off and outside the cockpit view");
+CameraStateManager.cameraMode = CameraMode.cockpit;
+UnityEngine.XR.XRSettings.enabled = false;
+Frame(36);
+Check(targetCam.enabled && targetUiCam.enabled, "Off does nothing on a flat screen");
+UnityEngine.XR.XRSettings.enabled = true;
+Frame(37);
+Check(!targetCam.enabled && offScreen.Clears == 2, "Back in VR the picture drawn in between is blanked again");
+RenderPipelineManager.EndContext();
+targetCam.enabled = false; // the game turned it off: no target selected
+Frame(38);
+Check(!targetCam.enabled && targetUiCam.enabled, "A target camera the game turned off is left alone");
+RenderPipelineManager.EndContext();
+Check(!targetCam.enabled, "Nothing turns on a target camera the game turned off");
+targetCam.enabled = true;
+ModConfiguration.Current.HalfRateCockpitScreens.Value = true;
+ModConfiguration.Current.TargetCamera.Value = true;
+Frame(39);
+Check(targetCam.enabled && targetUiCam.enabled && RenderTexture.active is null, "Switched back on, the target camera draws at once");
 Frame(26); // back to half rate, last skip on frame 26 as the checks below expect
 RenderPipelineManager.EndContext();
 targetCam.targetTexture = new RenderTexture();

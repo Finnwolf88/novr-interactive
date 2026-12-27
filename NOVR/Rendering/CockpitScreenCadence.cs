@@ -21,6 +21,7 @@ internal sealed class CockpitScreenCadence : MonoBehaviour
         internal int Phase;
         internal bool Warmed;
         internal RenderTexture? LastTarget;
+        internal RenderTexture? Blanked;
 
         internal Entry(Camera primary, Camera? secondary, int phase)
         {
@@ -50,6 +51,10 @@ internal sealed class CockpitScreenCadence : MonoBehaviour
     // With half-rate on, the target camera draws one frame in this many (2 to 4). The tactical
     // screen keeps every other frame.
     internal static int TargetInterval => System.Math.Min(System.Math.Max(ModConfiguration.Current?.TargetCameraInterval.Value ?? 2, 2), 4);
+
+    // Off skips the target camera (which is also the landing camera) entirely while in VR, in
+    // any view and whether or not half-rate is on.
+    internal static bool TargetCameraOn => ModConfiguration.Current?.TargetCamera.Value != false;
 
     // True while half-rate suppression is actively skipping cockpit screen frames.
     internal static bool Active => Time.frameCount - _lastSkippedFrame < 10;
@@ -193,6 +198,8 @@ internal sealed class CockpitScreenCadence : MonoBehaviour
         Restore();
         _appliedFrame = frame;
 
+        ApplyTargetSwitch(XRSettings.enabled && !TargetCameraOn);
+
         if (!Enabled || !XRSettings.enabled ||
             CameraStateManager.cameraMode != CameraMode.cockpit ||
             DynamicMap.mapMaximized)
@@ -251,6 +258,36 @@ internal sealed class CockpitScreenCadence : MonoBehaviour
     {
         _stats.Tactical.Active = _stats.Target.Active = _stats.TargetUi.Active = null;
         Restore();
+    }
+
+    private static void ApplyTargetSwitch(bool off)
+    {
+        foreach (var entry in Entries)
+        {
+            if (entry.Phase == 0)
+                continue;
+            if (!off)
+            {
+                entry.Blanked = null;
+                continue;
+            }
+            var primary = entry.Primary;
+            if (primary == null || !primary.enabled)
+                continue;
+            // Blank the screen once, or it would keep showing its last picture.
+            var target = primary.targetTexture;
+            if (target != null && (!ReferenceEquals(entry.Blanked, target) || !target.IsCreated()))
+            {
+                var active = RenderTexture.active;
+                RenderTexture.active = target;
+                GL.Clear(true, true, Color.black);
+                RenderTexture.active = active;
+                entry.Blanked = target;
+            }
+            Suppress(primary);
+            if (entry.Secondary != null && entry.Secondary.enabled)
+                Suppress(entry.Secondary);
+        }
     }
 
     private static void Suppress(Camera camera)

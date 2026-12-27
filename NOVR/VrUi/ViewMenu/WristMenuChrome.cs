@@ -120,7 +120,7 @@ internal sealed partial class WristMenu
             _backButton.gameObject.SetActive(page != _bindingsPage);
         var direct = _routes.ContainsValue(page);
         var selected = direct ? page : page == _ejectPage ? _flightPage : page == _resetPage ? _seatPage :
-            page == _hudAnglePage ? _hudWidgetPage : page == _foveationPage ? _performancePage :
+            page == _hudAnglePage ? _hudWidgetPage : page == _foveationPage || page == _targetCameraPage ? _performancePage :
             page == _handAnglesPage || page == _handPositionPage ? _handsPage : null;
         for (var i = 0; i < _rails.Count; i++)
         {

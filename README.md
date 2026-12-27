@@ -220,6 +220,8 @@ Defaults assume **right-handed flight stick** (throttle/collective on left). Ena
 
 On the first VR launch after upgrading from 0.5.0.11 or earlier, NOVR enables half-rate screens once, even if you previously turned them off. For smoother instrument video, turn off **View → Display → Performance → Half-rate screens**. NOVR remembers your choice on subsequent launches.
 
+**View → Display → Performance → Target camera** has settings for the camera behind the targeting and landing screens. Lower its **Resolution** or **Update rate** if frames drop while a target is selected. Turn **Target camera** off to skip it completely: its screens stay blank in VR, readouts included, but selecting and locking targets still works.
+
 The game handles volumetric clouds and both eye shadow passes. The tracked camera inherits the base camera's cloud marker.
 
 ### Startup Recovery
